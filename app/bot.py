@@ -13692,11 +13692,13 @@ async def reply_admin_user_usage(call: CallbackQuery):
             username_label = f"@{username}" if username else display
             user_id = str(row.get("user_id") or "N/A")
             replies = int(row.get("replies_today") or 0)
+            generated = int(row.get("successful_replies_today") or 0)
             account_records.append(
                 f"<b>{index}. {html.escape(username_label)}</b> · "
                 f"Role: <b>{html.escape(str(row.get('role') or 'user').replace('_', ' ').title())}</b> · "
                 f"ID: <code>{html.escape(user_id)}</code> · "
-                f"Unique Tweets: <b>{replies:,}</b>"
+                f"Unique Tweets: <b>{replies:,}</b> • "
+                f"Replies Generated: <b>{generated:,}</b>"
             )
         lines.append("\n\n\n".join(account_records))
     keyboard = []
