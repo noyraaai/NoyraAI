@@ -747,15 +747,33 @@ async def get_x_boost_service_admin_analytics(service: str, limit: int = 5, offs
                    COUNT(DISTINCT telegram_id) FILTER (WHERE {non_refunded}) AS buyers
             FROM {table}"""
     )
+    if str(service or "").strip().lower() == "comments":
+        generation = await pool().fetchrow(
+            """SELECT COUNT(*)::BIGINT AS noyra_generated_comments,
+                      COALESCE(SUM(credits),0)::BIGINT AS ai_generation_credits,
+                      COUNT(*) FILTER (WHERE created_at >= (date_trunc('day', NOW() AT TIME ZONE 'UTC') AT TIME ZONE 'UTC')
+                        AND created_at < ((date_trunc('day', NOW() AT TIME ZONE 'UTC') + INTERVAL '1 day') AT TIME ZONE 'UTC'))::BIGINT AS noyra_generated_today,
+                      COALESCE(SUM(credits) FILTER (WHERE created_at >= (date_trunc('day', NOW() AT TIME ZONE 'UTC') AT TIME ZONE 'UTC')
+                        AND created_at < ((date_trunc('day', NOW() AT TIME ZONE 'UTC') + INTERVAL '1 day') AT TIME ZONE 'UTC')),0)::BIGINT AS ai_generation_credits_today
+               FROM x_comment_generations"""
+        )
+        summary = dict(summary)
+        summary.update(dict(generation))
     buyers = await pool().fetch(
         f"""SELECT o.telegram_id,COALESCE(tp.display_name,tp.username,'Unknown') AS display_name,
                    tp.username,COUNT(*) AS orders,COALESCE(SUM(o.quantity),0) AS quantity,
-                   COALESCE(SUM(o.credits),0) AS credits,MAX(o.created_at) AS last_order
+                   COALESCE(SUM(o.credits),0) AS credits,MAX(o.created_at) AS last_order,
+                   COALESCE(g.generated_comments,0)::BIGINT AS noyra_generated_comments,
+                   COALESCE(g.generation_credits,0)::BIGINT AS ai_generation_credits
             FROM {table} o
             LEFT JOIN telegram_profiles tp ON tp.telegram_id=o.telegram_id
+            LEFT JOIN LATERAL (
+                SELECT COUNT(*) AS generated_comments,COALESCE(SUM(credits),0) AS generation_credits
+                FROM x_comment_generations cg WHERE cg.telegram_id=o.telegram_id
+            ) g ON TRUE
             WHERE {non_refunded.replace('status', 'o.status')}
-            GROUP BY o.telegram_id,tp.display_name,tp.username
-            ORDER BY SUM(o.credits) DESC,MAX(o.created_at) DESC
+            GROUP BY o.telegram_id,tp.display_name,tp.username,g.generated_comments,g.generation_credits
+            ORDER BY SUM(o.credits)+COALESCE(g.generation_credits,0) DESC,MAX(o.created_at) DESC
             LIMIT $1 OFFSET $2""",
         max(1, min(int(limit), 50)), max(0, int(offset)),
     )
@@ -2283,7 +2301,7 @@ async def get_creator_daily_delivered_count(telegram_id: int) -> int:
           + (SELECT COUNT(*) FROM x_comment_generations
              WHERE telegram_id=$1
                AND created_at >= (date_trunc('day', NOW() AT TIME ZONE 'UTC') AT TIME ZONE 'UTC')
-               AND created_at < ((date_trunc('day', NOW() AT TIME ZONE 'UTC') + INTERVAL '1 day') AT TIME ZONE 'UTC')
+               AND created_at < ((date_trunc('day', NOW() AT TIME ZONE 'UTC') + INTERVAL '1 day') AT TIME ZONE 'UTC'))
         """,
         int(telegram_id),
     )
