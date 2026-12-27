@@ -13725,7 +13725,7 @@ async def reply_admin_user_usage(call: CallbackQuery):
     today_total = await repository.get_total_user_replies_today()
     lines = [
         "<b>Accounts Usage Analytics</b>",
-        "<i>Per-account unique tweets delivered today · UTC</i>",
+        "<i>Unique tweets and replies/comments generated per account today · UTC</i>",
         "",
         f"<b>Total accounts:</b> {total_users:,}",
         f"<b>Unique tweets today:</b> {today_total:,}",
