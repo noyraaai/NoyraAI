@@ -4344,6 +4344,60 @@ async def update_x_views_order(order_id: str, *, status: str, provider: str | No
     )
 
 
+async def reconcile_x_views_refund_wallet(order_id: str) -> bool:
+    """Apply a legacy X Views refund only when its exact ledger deficit remains unapplied.
+
+    Older refund paths could persist the refund ledger row before updating the
+    wallet. The normal refund transaction is atomic; this guarded recovery is
+    only for an existing refund whose amount exactly matches the account's
+    outstanding ledger deficit. The account row lock makes retries idempotent.
+    """
+    order_uuid = uuid.UUID(str(order_id))
+    async with pool().acquire() as conn:
+        async with conn.transaction():
+            refund = await conn.fetchrow(
+                """SELECT telegram_id,amount,metadata
+                   FROM credit_ledger
+                   WHERE reference=$1 AND entry_type='credit'
+                     AND metadata->>'source'='x_views_refund'""",
+                f"xviews-refund:{order_uuid}",
+            )
+            if not refund:
+                return False
+            account = await conn.fetchrow(
+                """SELECT balance,purchased_balance,giftable_balance
+                   FROM credit_accounts WHERE telegram_id=$1 FOR UPDATE""",
+                int(refund["telegram_id"]),
+            )
+            if not account:
+                return False
+            difference = await conn.fetchval(
+                "SELECT difference FROM credit_wallet_reconciliation WHERE telegram_id=$1",
+                int(refund["telegram_id"]),
+            )
+            metadata = refund["metadata"] or {}
+            if isinstance(metadata, str):
+                try:
+                    metadata = json.loads(metadata)
+                except (TypeError, ValueError):
+                    metadata = {}
+            metadata = metadata if isinstance(metadata, dict) else {}
+            restored = max(0, int(metadata.get("purchased_credits_restored") or refund["amount"] or 0))
+            giftable = max(0, int(metadata.get("giftable_credits_restored") or 0))
+            if restored <= 0 or int(difference or 0) != -restored:
+                return False
+            await conn.execute(
+                """UPDATE credit_accounts
+                   SET balance=balance+$2,
+                       purchased_balance=COALESCE(purchased_balance,0)+$2,
+                       giftable_balance=LEAST(balance+$2,giftable_balance+$3),
+                       updated_at=NOW()
+                   WHERE telegram_id=$1""",
+                int(refund["telegram_id"]), restored, giftable,
+            )
+            return True
+
+
 async def refund_x_views_order(order_id: str, *, reason: str) -> bool:
     """Idempotently restore purchased and promotional credits to their original wallets."""
     order_id = uuid.UUID(str(order_id))

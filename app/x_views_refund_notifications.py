@@ -18,6 +18,7 @@ async def refund_state(order_id: str, *, reason: str) -> str:
         return "missing"
     current_status = str(row["status"]).lower()
     if current_status == "refunded":
+        await repository.reconcile_x_views_refund_wallet(str(order_uuid))
         return "already_refunded"
     if current_status == "canceled":
         # Normalize the alternate spelling accepted by the delivery worker;
@@ -37,6 +38,7 @@ async def refund_state(order_id: str, *, reason: str) -> str:
         "SELECT status FROM x_views_orders WHERE id=$1", order_uuid
     )
     if str(current_status or "").lower() == "refunded":
+        await repository.reconcile_x_views_refund_wallet(str(order_uuid))
         return "already_refunded"
     return "not_refundable"
 
