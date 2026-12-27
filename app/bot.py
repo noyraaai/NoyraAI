@@ -2704,7 +2704,7 @@ async def super_admin_x_views_panel(call: CallbackQuery):
             InlineKeyboardButton(style="success",  text="← 𝕏 Boost Panel", callback_data="xviews_admin:open")
         ])
         await call.message.edit_text(
-            "\n".join(lines).rstrip(),
+            copyable_page("\n".join(lines).rstrip()),
             parse_mode=ParseMode.HTML,
             reply_markup=InlineKeyboardMarkup(inline_keyboard=keyboard_rows),
         )
@@ -2876,7 +2876,7 @@ async def super_admin_x_views_panel(call: CallbackQuery):
             InlineKeyboardButton(style="success",  text="← 𝕏 Boost Panel", callback_data="xviews_admin:open")
         ])
         await call.message.edit_text(
-            "\n".join(lines).rstrip(),
+            copyable_page("\n".join(lines).rstrip()),
             parse_mode=ParseMode.HTML,
             reply_markup=InlineKeyboardMarkup(inline_keyboard=keyboard_rows),
         )
