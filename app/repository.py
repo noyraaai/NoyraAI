@@ -2289,23 +2289,76 @@ async def save_delivered(
 
 
 
-async def get_creator_daily_delivered_count(telegram_id: int) -> int:
-    """Count all successfully generated replies and With Noyra comments today (UTC)."""
+async def get_creator_daily_delivered_count(
+
+    telegram_id: int,
+
+) -> int:
+
+    """
+
+    Count replies successfully delivered to this creator during the current
+
+    UTC day. Failed attempts do not count because they never enter
+
+    delivered_replies.
+
+    """
+
     value = await pool().fetchval(
+
         """
-        SELECT
-            (SELECT COUNT(*) FROM delivered_replies
-             WHERE telegram_id=$1
-               AND created_at >= (date_trunc('day', NOW() AT TIME ZONE 'UTC') AT TIME ZONE 'UTC')
-               AND created_at < ((date_trunc('day', NOW() AT TIME ZONE 'UTC') + INTERVAL '1 day') AT TIME ZONE 'UTC'))
-          + (SELECT COUNT(*) FROM x_comment_generations
-             WHERE telegram_id=$1
-               AND created_at >= (date_trunc('day', NOW() AT TIME ZONE 'UTC') AT TIME ZONE 'UTC')
-               AND created_at < ((date_trunc('day', NOW() AT TIME ZONE 'UTC') + INTERVAL '1 day') AT TIME ZONE 'UTC'))
+
+        SELECT COUNT(*)
+
+        FROM delivered_replies
+
+        WHERE telegram_id=$1
+
+          AND created_at >= date_trunc(
+
+              'day',
+
+              NOW()
+
+          )
+
+          AND created_at < (
+
+              date_trunc(
+
+                  'day',
+
+                  NOW()
+
+              )
+
+              + INTERVAL '1 day'
+
+          )
+
         """,
-        int(telegram_id),
+
+        int(
+
+            telegram_id
+
+        ),
+
     )
-    return int(value or 0)
+
+
+
+    return int(
+
+        value
+
+        or 0
+
+    )
+
+
+
 
 
 async def get_beta_daily_generation_limit() -> int:
@@ -3227,55 +3280,57 @@ async def list_reply_admin_records() -> list[dict]:
 
 
 async def get_user_daily_usage(*, page: int = 0, page_size: int = 15) -> list[dict]:
-    """Return per-account unique tweets and all successfully generated replies/comments."""
+    """Return every Noyra account, including admins and Super Admins, ranked by delivered replies."""
     clean_page = max(0, int(page))
     clean_size = max(1, min(int(page_size), 50))
     rows = await pool().fetch(
         """
         WITH accounts AS (
-            SELECT ua.telegram_id, ua.user_id,
-                   CASE
-                       WHEN COALESCE(au.active,FALSE) AND au.role='super_admin' THEN 'super_admin'
-                       WHEN COALESCE(ra.active,FALSE) OR (COALESCE(au.active,FALSE) AND au.role='admin') THEN 'admin'
-                       ELSE ua.role
-                   END AS role, ua.created_at
+            SELECT
+                ua.telegram_id,
+                ua.user_id,
+                CASE
+                    WHEN COALESCE(au.active,FALSE) AND au.role='super_admin' THEN 'super_admin'
+                    WHEN COALESCE(ra.active,FALSE)
+                      OR (COALESCE(au.active,FALSE) AND au.role='admin') THEN 'admin'
+                    ELSE ua.role
+                END AS role,
+                ua.created_at
             FROM user_accounts ua
             LEFT JOIN reply_admins ra ON ra.telegram_id=ua.telegram_id
             LEFT JOIN access_users au ON au.telegram_id=ua.telegram_id
             UNION ALL
             SELECT ra.telegram_id, NULL::text, 'admin'::text, ra.created_at
-            FROM reply_admins ra WHERE ra.active=TRUE
-              AND NOT EXISTS (SELECT 1 FROM user_accounts ua WHERE ua.telegram_id=ra.telegram_id)
+            FROM reply_admins ra
+            WHERE ra.active=TRUE
+              AND NOT EXISTS (
+                  SELECT 1 FROM user_accounts ua WHERE ua.telegram_id=ra.telegram_id
+              )
             UNION ALL
             SELECT au.telegram_id, NULL::text, 'super_admin'::text, au.updated_at
-            FROM access_users au WHERE au.active=TRUE AND au.role='super_admin'
-              AND NOT EXISTS (SELECT 1 FROM user_accounts ua WHERE ua.telegram_id=au.telegram_id)
-        ),
-        bounds AS (
-            SELECT (date_trunc('day', NOW() AT TIME ZONE 'UTC') AT TIME ZONE 'UTC') AS start_at,
-                   ((date_trunc('day', NOW() AT TIME ZONE 'UTC') + INTERVAL '1 day') AT TIME ZONE 'UTC') AS end_at
+            FROM access_users au
+            WHERE au.active=TRUE AND au.role='super_admin'
+              AND NOT EXISTS (
+                  SELECT 1 FROM user_accounts ua WHERE ua.telegram_id=au.telegram_id
+              )
         )
         SELECT a.telegram_id, a.user_id, a.role,
                COALESCE(NULLIF(BTRIM(tp.display_name), ''), 'Unnamed account') AS display_name,
                tp.username,
-               (SELECT COUNT(DISTINCT activity.tweet_id) FROM (
-                    SELECT dr.tweet_id FROM delivered_replies dr
-                    WHERE dr.telegram_id=a.telegram_id AND dr.created_at>=b.start_at AND dr.created_at<b.end_at
-                    UNION SELECT cg.tweet_id FROM x_comment_generations cg
-                    WHERE cg.telegram_id=a.telegram_id AND cg.created_at>=b.start_at AND cg.created_at<b.end_at
-               ) activity)::BIGINT AS replies_today,
-               ((SELECT COUNT(*) FROM delivered_replies dr WHERE dr.telegram_id=a.telegram_id AND dr.created_at>=b.start_at AND dr.created_at<b.end_at)
-                + (SELECT COUNT(*) FROM x_comment_generations cg WHERE cg.telegram_id=a.telegram_id AND cg.created_at>=b.start_at AND cg.created_at<b.end_at)
+               COUNT(DISTINCT dr.tweet_id) FILTER (
+                   WHERE dr.created_at >= (date_trunc('day', NOW() AT TIME ZONE 'UTC') AT TIME ZONE 'UTC')
+                     AND dr.created_at < ((date_trunc('day', NOW() AT TIME ZONE 'UTC') + INTERVAL '1 day') AT TIME ZONE 'UTC')
+               )::BIGINT AS replies_today,
+               COUNT(dr.id) FILTER (
+                   WHERE dr.created_at >= (date_trunc('day', NOW() AT TIME ZONE 'UTC') AT TIME ZONE 'UTC')
+                     AND dr.created_at < ((date_trunc('day', NOW() AT TIME ZONE 'UTC') + INTERVAL '1 day') AT TIME ZONE 'UTC')
                )::BIGINT AS successful_replies_today,
-               (SELECT COUNT(DISTINCT activity.tweet_id) FROM (
-                    SELECT dr.tweet_id FROM delivered_replies dr WHERE dr.telegram_id=a.telegram_id
-                    UNION SELECT cg.tweet_id FROM x_comment_generations cg WHERE cg.telegram_id=a.telegram_id
-               ) activity)::BIGINT AS replies_total
+               COUNT(DISTINCT dr.tweet_id)::BIGINT AS replies_total
         FROM accounts a
         LEFT JOIN telegram_profiles tp ON tp.telegram_id=a.telegram_id
-        CROSS JOIN bounds b
-        GROUP BY a.telegram_id,a.user_id,a.role,tp.display_name,tp.username,a.created_at,b.start_at,b.end_at
-        ORDER BY replies_today DESC,successful_replies_today DESC,a.created_at DESC
+        LEFT JOIN delivered_replies dr ON dr.telegram_id=a.telegram_id
+        GROUP BY a.telegram_id, a.user_id, a.role, tp.display_name, tp.username, a.created_at
+        ORDER BY replies_today DESC, replies_total DESC, a.created_at DESC
         LIMIT $1 OFFSET $2
         """,
         clean_size, clean_page * clean_size,
@@ -3301,15 +3356,10 @@ async def count_usage_eligible_users() -> int:
 async def get_total_user_replies_today() -> int:
     value = await pool().fetchval(
         """
-        SELECT COUNT(DISTINCT tweet_id) FROM (
-            SELECT tweet_id FROM delivered_replies
-            WHERE created_at >= (date_trunc('day', NOW() AT TIME ZONE 'UTC') AT TIME ZONE 'UTC')
-              AND created_at < ((date_trunc('day', NOW() AT TIME ZONE 'UTC') + INTERVAL '1 day') AT TIME ZONE 'UTC')
-            UNION
-            SELECT tweet_id FROM x_comment_generations
-            WHERE created_at >= (date_trunc('day', NOW() AT TIME ZONE 'UTC') AT TIME ZONE 'UTC')
-              AND created_at < ((date_trunc('day', NOW() AT TIME ZONE 'UTC') + INTERVAL '1 day') AT TIME ZONE 'UTC')
-        ) activity
+        SELECT COUNT(DISTINCT tweet_id)
+        FROM delivered_replies
+        WHERE created_at >= (date_trunc('day', NOW() AT TIME ZONE 'UTC') AT TIME ZONE 'UTC')
+          AND created_at < ((date_trunc('day', NOW() AT TIME ZONE 'UTC') + INTERVAL '1 day') AT TIME ZONE 'UTC')
         """
     )
     return int(value or 0)
@@ -3400,20 +3450,49 @@ async def get_reply_bot_analytics() -> dict:
              CROSS JOIN bounds
              WHERE tp.last_active_at >= bounds.thirty_days_ago
                AND tp.last_active_at <= bounds.current_time)::BIGINT AS active_30d,
-            ((SELECT COUNT(*) FROM delivered_replies,bounds WHERE created_at>=bounds.today_start AND created_at<bounds.tomorrow_start)+(SELECT COUNT(*) FROM x_comment_generations,bounds WHERE created_at>=bounds.today_start AND created_at<bounds.tomorrow_start))::BIGINT AS successful_replies_today,
-            ((SELECT COUNT(*) FROM delivered_replies,bounds WHERE created_at>=bounds.seven_days_ago AND created_at<=bounds.current_time)+(SELECT COUNT(*) FROM x_comment_generations,bounds WHERE created_at>=bounds.seven_days_ago AND created_at<=bounds.current_time))::BIGINT AS successful_replies_7d,
-            ((SELECT COUNT(*) FROM delivered_replies,bounds WHERE created_at>=bounds.thirty_days_ago AND created_at<=bounds.current_time)+(SELECT COUNT(*) FROM x_comment_generations,bounds WHERE created_at>=bounds.thirty_days_ago AND created_at<=bounds.current_time))::BIGINT AS successful_replies_30d,
-            ((SELECT COUNT(*) FROM delivered_replies WHERE created_at<=NOW())+(SELECT COUNT(*) FROM x_comment_generations WHERE created_at<=NOW()))::BIGINT AS successful_replies_total,
-            (SELECT COUNT(DISTINCT tweet_id) FROM (SELECT tweet_id FROM delivered_replies,bounds WHERE created_at>=bounds.today_start AND created_at<bounds.tomorrow_start UNION SELECT tweet_id FROM x_comment_generations,bounds WHERE created_at>=bounds.today_start AND created_at<bounds.tomorrow_start) activity)::BIGINT AS replies_today,
-            (SELECT COUNT(DISTINCT tweet_id) FROM (SELECT tweet_id FROM delivered_replies,bounds WHERE created_at>=bounds.seven_days_ago AND created_at<=bounds.current_time UNION SELECT tweet_id FROM x_comment_generations,bounds WHERE created_at>=bounds.seven_days_ago AND created_at<=bounds.current_time) activity)::BIGINT AS replies_7d,
-            (SELECT COUNT(DISTINCT tweet_id) FROM (SELECT tweet_id FROM delivered_replies,bounds WHERE created_at>=bounds.thirty_days_ago AND created_at<=bounds.current_time UNION SELECT tweet_id FROM x_comment_generations,bounds WHERE created_at>=bounds.thirty_days_ago AND created_at<=bounds.current_time) activity)::BIGINT AS replies_30d,
-            (SELECT COUNT(DISTINCT tweet_id) FROM (SELECT tweet_id FROM delivered_replies WHERE created_at<=NOW() UNION SELECT tweet_id FROM x_comment_generations WHERE created_at<=NOW()) activity)::BIGINT AS replies_total,
-            (SELECT COUNT(DISTINCT telegram_id) FROM (SELECT telegram_id FROM delivered_replies,bounds WHERE created_at>=bounds.today_start AND created_at<bounds.tomorrow_start UNION SELECT telegram_id FROM x_comment_generations,bounds WHERE created_at>=bounds.today_start AND created_at<bounds.tomorrow_start) activity)::BIGINT AS generators_today,
-            (SELECT COUNT(*) FROM (SELECT telegram_id,tweet_id FROM delivered_replies,bounds WHERE created_at>=bounds.today_start AND created_at<bounds.tomorrow_start UNION SELECT telegram_id,tweet_id FROM x_comment_generations,bounds WHERE created_at>=bounds.today_start AND created_at<bounds.tomorrow_start) account_tweets)::BIGINT AS account_tweets_today,
-            (SELECT COUNT(DISTINCT telegram_id) FROM (SELECT telegram_id FROM delivered_replies,bounds WHERE created_at>=bounds.seven_days_ago AND created_at<=bounds.current_time UNION SELECT telegram_id FROM x_comment_generations,bounds WHERE created_at>=bounds.seven_days_ago AND created_at<=bounds.current_time) activity)::BIGINT AS generators_7d,
-            (SELECT COUNT(DISTINCT telegram_id) FROM (SELECT telegram_id FROM delivered_replies,bounds WHERE created_at>=bounds.thirty_days_ago AND created_at<=bounds.current_time UNION SELECT telegram_id FROM x_comment_generations,bounds WHERE created_at>=bounds.thirty_days_ago AND created_at<=bounds.current_time) activity)::BIGINT AS generators_30d,
-            (SELECT COUNT(DISTINCT tweet_id) FROM (SELECT tweet_id FROM delivered_replies,bounds WHERE created_at>=bounds.today_start AND created_at<bounds.tomorrow_start UNION SELECT tweet_id FROM x_comment_generations,bounds WHERE created_at>=bounds.today_start AND created_at<bounds.tomorrow_start) activity)::BIGINT AS tweets_today,
-            (SELECT COUNT(DISTINCT tweet_id) FROM (SELECT tweet_id FROM delivered_replies WHERE created_at<=NOW() UNION SELECT tweet_id FROM x_comment_generations WHERE created_at<=NOW()) activity)::BIGINT AS tweets_total
+            (SELECT COUNT(*) FROM delivered_replies, bounds
+             WHERE created_at >= bounds.today_start
+               AND created_at < bounds.tomorrow_start)::BIGINT AS successful_replies_today,
+            (SELECT COUNT(*) FROM delivered_replies, bounds
+             WHERE created_at >= bounds.seven_days_ago
+               AND created_at <= bounds.current_time)::BIGINT AS successful_replies_7d,
+            (SELECT COUNT(*) FROM delivered_replies, bounds
+             WHERE created_at >= bounds.thirty_days_ago
+               AND created_at <= bounds.current_time)::BIGINT AS successful_replies_30d,
+            (SELECT COUNT(*) FROM delivered_replies
+             WHERE created_at <= NOW())::BIGINT AS successful_replies_total,
+            (SELECT COUNT(DISTINCT tweet_id) FROM delivered_replies, bounds
+             WHERE created_at >= bounds.today_start
+               AND created_at < bounds.tomorrow_start)::BIGINT AS replies_today,
+            (SELECT COUNT(DISTINCT tweet_id) FROM delivered_replies, bounds
+             WHERE created_at >= bounds.seven_days_ago
+               AND created_at <= bounds.current_time)::BIGINT AS replies_7d,
+            (SELECT COUNT(DISTINCT tweet_id) FROM delivered_replies, bounds
+             WHERE created_at >= bounds.thirty_days_ago
+               AND created_at <= bounds.current_time)::BIGINT AS replies_30d,
+            (SELECT COUNT(DISTINCT tweet_id) FROM delivered_replies
+             WHERE created_at <= NOW())::BIGINT AS replies_total,
+            (SELECT COUNT(DISTINCT dr.telegram_id) FROM delivered_replies dr, bounds
+             WHERE dr.created_at >= bounds.today_start
+               AND dr.created_at < bounds.tomorrow_start)::BIGINT AS generators_today,
+            (SELECT COUNT(*) FROM (
+                SELECT dr.telegram_id, dr.tweet_id
+                FROM delivered_replies dr, bounds
+                WHERE dr.created_at >= bounds.today_start
+                  AND dr.created_at < bounds.tomorrow_start
+                GROUP BY dr.telegram_id, dr.tweet_id
+            ) account_tweets)::BIGINT AS account_tweets_today,
+            (SELECT COUNT(DISTINCT dr.telegram_id) FROM delivered_replies dr, bounds
+             WHERE dr.created_at >= bounds.seven_days_ago
+               AND dr.created_at <= bounds.current_time)::BIGINT AS generators_7d,
+            (SELECT COUNT(DISTINCT dr.telegram_id) FROM delivered_replies dr, bounds
+             WHERE dr.created_at >= bounds.thirty_days_ago
+               AND dr.created_at <= bounds.current_time)::BIGINT AS generators_30d,
+            (SELECT COUNT(DISTINCT dr.tweet_id) FROM delivered_replies dr, bounds
+             WHERE dr.created_at >= bounds.today_start
+               AND dr.created_at < bounds.tomorrow_start)::BIGINT AS tweets_today,
+            (SELECT COUNT(DISTINCT tweet_id) FROM delivered_replies
+             WHERE created_at <= NOW())::BIGINT AS tweets_total
         """
     )
     keys = (
@@ -7068,23 +7147,76 @@ async def save_delivered(
 
 
 
-async def get_creator_daily_delivered_count(telegram_id: int) -> int:
-    """Count all successfully generated replies and With Noyra comments today (UTC)."""
+async def get_creator_daily_delivered_count(
+
+    telegram_id: int,
+
+) -> int:
+
+    """
+
+    Count replies successfully delivered to this creator during the current
+
+    UTC day. Failed attempts do not count because they never enter
+
+    delivered_replies.
+
+    """
+
     value = await pool().fetchval(
+
         """
-        SELECT
-            (SELECT COUNT(*) FROM delivered_replies
-             WHERE telegram_id=$1
-               AND created_at >= (date_trunc('day', NOW() AT TIME ZONE 'UTC') AT TIME ZONE 'UTC')
-               AND created_at < ((date_trunc('day', NOW() AT TIME ZONE 'UTC') + INTERVAL '1 day') AT TIME ZONE 'UTC'))
-          + (SELECT COUNT(*) FROM x_comment_generations
-             WHERE telegram_id=$1
-               AND created_at >= (date_trunc('day', NOW() AT TIME ZONE 'UTC') AT TIME ZONE 'UTC')
-               AND created_at < ((date_trunc('day', NOW() AT TIME ZONE 'UTC') + INTERVAL '1 day') AT TIME ZONE 'UTC')
+
+        SELECT COUNT(*)
+
+        FROM delivered_replies
+
+        WHERE telegram_id=$1
+
+          AND created_at >= date_trunc(
+
+              'day',
+
+              NOW()
+
+          )
+
+          AND created_at < (
+
+              date_trunc(
+
+                  'day',
+
+                  NOW()
+
+              )
+
+              + INTERVAL '1 day'
+
+          )
+
         """,
-        int(telegram_id),
+
+        int(
+
+            telegram_id
+
+        ),
+
     )
-    return int(value or 0)
+
+
+
+    return int(
+
+        value
+
+        or 0
+
+    )
+
+
+
 
 
 async def get_beta_daily_generation_limit() -> int:
@@ -7935,55 +8067,57 @@ async def list_reply_admin_records() -> list[dict]:
 
 
 async def get_user_daily_usage(*, page: int = 0, page_size: int = 15) -> list[dict]:
-    """Return per-account unique tweets and all successfully generated replies/comments."""
+    """Return every Noyra account, including admins and Super Admins, ranked by delivered replies."""
     clean_page = max(0, int(page))
     clean_size = max(1, min(int(page_size), 50))
     rows = await pool().fetch(
         """
         WITH accounts AS (
-            SELECT ua.telegram_id, ua.user_id,
-                   CASE
-                       WHEN COALESCE(au.active,FALSE) AND au.role='super_admin' THEN 'super_admin'
-                       WHEN COALESCE(ra.active,FALSE) OR (COALESCE(au.active,FALSE) AND au.role='admin') THEN 'admin'
-                       ELSE ua.role
-                   END AS role, ua.created_at
+            SELECT
+                ua.telegram_id,
+                ua.user_id,
+                CASE
+                    WHEN COALESCE(au.active,FALSE) AND au.role='super_admin' THEN 'super_admin'
+                    WHEN COALESCE(ra.active,FALSE)
+                      OR (COALESCE(au.active,FALSE) AND au.role='admin') THEN 'admin'
+                    ELSE ua.role
+                END AS role,
+                ua.created_at
             FROM user_accounts ua
             LEFT JOIN reply_admins ra ON ra.telegram_id=ua.telegram_id
             LEFT JOIN access_users au ON au.telegram_id=ua.telegram_id
             UNION ALL
             SELECT ra.telegram_id, NULL::text, 'admin'::text, ra.created_at
-            FROM reply_admins ra WHERE ra.active=TRUE
-              AND NOT EXISTS (SELECT 1 FROM user_accounts ua WHERE ua.telegram_id=ra.telegram_id)
+            FROM reply_admins ra
+            WHERE ra.active=TRUE
+              AND NOT EXISTS (
+                  SELECT 1 FROM user_accounts ua WHERE ua.telegram_id=ra.telegram_id
+              )
             UNION ALL
             SELECT au.telegram_id, NULL::text, 'super_admin'::text, au.updated_at
-            FROM access_users au WHERE au.active=TRUE AND au.role='super_admin'
-              AND NOT EXISTS (SELECT 1 FROM user_accounts ua WHERE ua.telegram_id=au.telegram_id)
-        ),
-        bounds AS (
-            SELECT (date_trunc('day', NOW() AT TIME ZONE 'UTC') AT TIME ZONE 'UTC') AS start_at,
-                   ((date_trunc('day', NOW() AT TIME ZONE 'UTC') + INTERVAL '1 day') AT TIME ZONE 'UTC') AS end_at
+            FROM access_users au
+            WHERE au.active=TRUE AND au.role='super_admin'
+              AND NOT EXISTS (
+                  SELECT 1 FROM user_accounts ua WHERE ua.telegram_id=au.telegram_id
+              )
         )
         SELECT a.telegram_id, a.user_id, a.role,
                COALESCE(NULLIF(BTRIM(tp.display_name), ''), 'Unnamed account') AS display_name,
                tp.username,
-               (SELECT COUNT(DISTINCT activity.tweet_id) FROM (
-                    SELECT dr.tweet_id FROM delivered_replies dr
-                    WHERE dr.telegram_id=a.telegram_id AND dr.created_at>=b.start_at AND dr.created_at<b.end_at
-                    UNION SELECT cg.tweet_id FROM x_comment_generations cg
-                    WHERE cg.telegram_id=a.telegram_id AND cg.created_at>=b.start_at AND cg.created_at<b.end_at
-               ) activity)::BIGINT AS replies_today,
-               ((SELECT COUNT(*) FROM delivered_replies dr WHERE dr.telegram_id=a.telegram_id AND dr.created_at>=b.start_at AND dr.created_at<b.end_at)
-                + (SELECT COUNT(*) FROM x_comment_generations cg WHERE cg.telegram_id=a.telegram_id AND cg.created_at>=b.start_at AND cg.created_at<b.end_at)
+               COUNT(DISTINCT dr.tweet_id) FILTER (
+                   WHERE dr.created_at >= (date_trunc('day', NOW() AT TIME ZONE 'UTC') AT TIME ZONE 'UTC')
+                     AND dr.created_at < ((date_trunc('day', NOW() AT TIME ZONE 'UTC') + INTERVAL '1 day') AT TIME ZONE 'UTC')
+               )::BIGINT AS replies_today,
+               COUNT(dr.id) FILTER (
+                   WHERE dr.created_at >= (date_trunc('day', NOW() AT TIME ZONE 'UTC') AT TIME ZONE 'UTC')
+                     AND dr.created_at < ((date_trunc('day', NOW() AT TIME ZONE 'UTC') + INTERVAL '1 day') AT TIME ZONE 'UTC')
                )::BIGINT AS successful_replies_today,
-               (SELECT COUNT(DISTINCT activity.tweet_id) FROM (
-                    SELECT dr.tweet_id FROM delivered_replies dr WHERE dr.telegram_id=a.telegram_id
-                    UNION SELECT cg.tweet_id FROM x_comment_generations cg WHERE cg.telegram_id=a.telegram_id
-               ) activity)::BIGINT AS replies_total
+               COUNT(DISTINCT dr.tweet_id)::BIGINT AS replies_total
         FROM accounts a
         LEFT JOIN telegram_profiles tp ON tp.telegram_id=a.telegram_id
-        CROSS JOIN bounds b
-        GROUP BY a.telegram_id,a.user_id,a.role,tp.display_name,tp.username,a.created_at,b.start_at,b.end_at
-        ORDER BY replies_today DESC,successful_replies_today DESC,a.created_at DESC
+        LEFT JOIN delivered_replies dr ON dr.telegram_id=a.telegram_id
+        GROUP BY a.telegram_id, a.user_id, a.role, tp.display_name, tp.username, a.created_at
+        ORDER BY replies_today DESC, replies_total DESC, a.created_at DESC
         LIMIT $1 OFFSET $2
         """,
         clean_size, clean_page * clean_size,
@@ -8009,15 +8143,10 @@ async def count_usage_eligible_users() -> int:
 async def get_total_user_replies_today() -> int:
     value = await pool().fetchval(
         """
-        SELECT COUNT(DISTINCT tweet_id) FROM (
-            SELECT tweet_id FROM delivered_replies
-            WHERE created_at >= (date_trunc('day', NOW() AT TIME ZONE 'UTC') AT TIME ZONE 'UTC')
-              AND created_at < ((date_trunc('day', NOW() AT TIME ZONE 'UTC') + INTERVAL '1 day') AT TIME ZONE 'UTC')
-            UNION
-            SELECT tweet_id FROM x_comment_generations
-            WHERE created_at >= (date_trunc('day', NOW() AT TIME ZONE 'UTC') AT TIME ZONE 'UTC')
-              AND created_at < ((date_trunc('day', NOW() AT TIME ZONE 'UTC') + INTERVAL '1 day') AT TIME ZONE 'UTC')
-        ) activity
+        SELECT COUNT(DISTINCT tweet_id)
+        FROM delivered_replies
+        WHERE created_at >= (date_trunc('day', NOW() AT TIME ZONE 'UTC') AT TIME ZONE 'UTC')
+          AND created_at < ((date_trunc('day', NOW() AT TIME ZONE 'UTC') + INTERVAL '1 day') AT TIME ZONE 'UTC')
         """
     )
     return int(value or 0)
@@ -10698,23 +10827,76 @@ async def save_delivered(
 
 
 
-async def get_creator_daily_delivered_count(telegram_id: int) -> int:
-    """Count all successfully generated replies and With Noyra comments today (UTC)."""
+async def get_creator_daily_delivered_count(
+
+    telegram_id: int,
+
+) -> int:
+
+    """
+
+    Count replies successfully delivered to this creator during the current
+
+    UTC day. Failed attempts do not count because they never enter
+
+    delivered_replies.
+
+    """
+
     value = await pool().fetchval(
+
         """
-        SELECT
-            (SELECT COUNT(*) FROM delivered_replies
-             WHERE telegram_id=$1
-               AND created_at >= (date_trunc('day', NOW() AT TIME ZONE 'UTC') AT TIME ZONE 'UTC')
-               AND created_at < ((date_trunc('day', NOW() AT TIME ZONE 'UTC') + INTERVAL '1 day') AT TIME ZONE 'UTC'))
-          + (SELECT COUNT(*) FROM x_comment_generations
-             WHERE telegram_id=$1
-               AND created_at >= (date_trunc('day', NOW() AT TIME ZONE 'UTC') AT TIME ZONE 'UTC')
-               AND created_at < ((date_trunc('day', NOW() AT TIME ZONE 'UTC') + INTERVAL '1 day') AT TIME ZONE 'UTC')
+
+        SELECT COUNT(*)
+
+        FROM delivered_replies
+
+        WHERE telegram_id=$1
+
+          AND created_at >= date_trunc(
+
+              'day',
+
+              NOW()
+
+          )
+
+          AND created_at < (
+
+              date_trunc(
+
+                  'day',
+
+                  NOW()
+
+              )
+
+              + INTERVAL '1 day'
+
+          )
+
         """,
-        int(telegram_id),
+
+        int(
+
+            telegram_id
+
+        ),
+
     )
-    return int(value or 0)
+
+
+
+    return int(
+
+        value
+
+        or 0
+
+    )
+
+
+
 
 
 async def get_beta_daily_generation_limit() -> int:
@@ -11565,55 +11747,57 @@ async def list_reply_admin_records() -> list[dict]:
 
 
 async def get_user_daily_usage(*, page: int = 0, page_size: int = 15) -> list[dict]:
-    """Return per-account unique tweets and all successfully generated replies/comments."""
+    """Return every Noyra account, including admins and Super Admins, ranked by delivered replies."""
     clean_page = max(0, int(page))
     clean_size = max(1, min(int(page_size), 50))
     rows = await pool().fetch(
         """
         WITH accounts AS (
-            SELECT ua.telegram_id, ua.user_id,
-                   CASE
-                       WHEN COALESCE(au.active,FALSE) AND au.role='super_admin' THEN 'super_admin'
-                       WHEN COALESCE(ra.active,FALSE) OR (COALESCE(au.active,FALSE) AND au.role='admin') THEN 'admin'
-                       ELSE ua.role
-                   END AS role, ua.created_at
+            SELECT
+                ua.telegram_id,
+                ua.user_id,
+                CASE
+                    WHEN COALESCE(au.active,FALSE) AND au.role='super_admin' THEN 'super_admin'
+                    WHEN COALESCE(ra.active,FALSE)
+                      OR (COALESCE(au.active,FALSE) AND au.role='admin') THEN 'admin'
+                    ELSE ua.role
+                END AS role,
+                ua.created_at
             FROM user_accounts ua
             LEFT JOIN reply_admins ra ON ra.telegram_id=ua.telegram_id
             LEFT JOIN access_users au ON au.telegram_id=ua.telegram_id
             UNION ALL
             SELECT ra.telegram_id, NULL::text, 'admin'::text, ra.created_at
-            FROM reply_admins ra WHERE ra.active=TRUE
-              AND NOT EXISTS (SELECT 1 FROM user_accounts ua WHERE ua.telegram_id=ra.telegram_id)
+            FROM reply_admins ra
+            WHERE ra.active=TRUE
+              AND NOT EXISTS (
+                  SELECT 1 FROM user_accounts ua WHERE ua.telegram_id=ra.telegram_id
+              )
             UNION ALL
             SELECT au.telegram_id, NULL::text, 'super_admin'::text, au.updated_at
-            FROM access_users au WHERE au.active=TRUE AND au.role='super_admin'
-              AND NOT EXISTS (SELECT 1 FROM user_accounts ua WHERE ua.telegram_id=au.telegram_id)
-        ),
-        bounds AS (
-            SELECT (date_trunc('day', NOW() AT TIME ZONE 'UTC') AT TIME ZONE 'UTC') AS start_at,
-                   ((date_trunc('day', NOW() AT TIME ZONE 'UTC') + INTERVAL '1 day') AT TIME ZONE 'UTC') AS end_at
+            FROM access_users au
+            WHERE au.active=TRUE AND au.role='super_admin'
+              AND NOT EXISTS (
+                  SELECT 1 FROM user_accounts ua WHERE ua.telegram_id=au.telegram_id
+              )
         )
         SELECT a.telegram_id, a.user_id, a.role,
                COALESCE(NULLIF(BTRIM(tp.display_name), ''), 'Unnamed account') AS display_name,
                tp.username,
-               (SELECT COUNT(DISTINCT activity.tweet_id) FROM (
-                    SELECT dr.tweet_id FROM delivered_replies dr
-                    WHERE dr.telegram_id=a.telegram_id AND dr.created_at>=b.start_at AND dr.created_at<b.end_at
-                    UNION SELECT cg.tweet_id FROM x_comment_generations cg
-                    WHERE cg.telegram_id=a.telegram_id AND cg.created_at>=b.start_at AND cg.created_at<b.end_at
-               ) activity)::BIGINT AS replies_today,
-               ((SELECT COUNT(*) FROM delivered_replies dr WHERE dr.telegram_id=a.telegram_id AND dr.created_at>=b.start_at AND dr.created_at<b.end_at)
-                + (SELECT COUNT(*) FROM x_comment_generations cg WHERE cg.telegram_id=a.telegram_id AND cg.created_at>=b.start_at AND cg.created_at<b.end_at)
+               COUNT(DISTINCT dr.tweet_id) FILTER (
+                   WHERE dr.created_at >= (date_trunc('day', NOW() AT TIME ZONE 'UTC') AT TIME ZONE 'UTC')
+                     AND dr.created_at < ((date_trunc('day', NOW() AT TIME ZONE 'UTC') + INTERVAL '1 day') AT TIME ZONE 'UTC')
+               )::BIGINT AS replies_today,
+               COUNT(dr.id) FILTER (
+                   WHERE dr.created_at >= (date_trunc('day', NOW() AT TIME ZONE 'UTC') AT TIME ZONE 'UTC')
+                     AND dr.created_at < ((date_trunc('day', NOW() AT TIME ZONE 'UTC') + INTERVAL '1 day') AT TIME ZONE 'UTC')
                )::BIGINT AS successful_replies_today,
-               (SELECT COUNT(DISTINCT activity.tweet_id) FROM (
-                    SELECT dr.tweet_id FROM delivered_replies dr WHERE dr.telegram_id=a.telegram_id
-                    UNION SELECT cg.tweet_id FROM x_comment_generations cg WHERE cg.telegram_id=a.telegram_id
-               ) activity)::BIGINT AS replies_total
+               COUNT(DISTINCT dr.tweet_id)::BIGINT AS replies_total
         FROM accounts a
         LEFT JOIN telegram_profiles tp ON tp.telegram_id=a.telegram_id
-        CROSS JOIN bounds b
-        GROUP BY a.telegram_id,a.user_id,a.role,tp.display_name,tp.username,a.created_at,b.start_at,b.end_at
-        ORDER BY replies_today DESC,successful_replies_today DESC,a.created_at DESC
+        LEFT JOIN delivered_replies dr ON dr.telegram_id=a.telegram_id
+        GROUP BY a.telegram_id, a.user_id, a.role, tp.display_name, tp.username, a.created_at
+        ORDER BY replies_today DESC, replies_total DESC, a.created_at DESC
         LIMIT $1 OFFSET $2
         """,
         clean_size, clean_page * clean_size,
@@ -11639,15 +11823,10 @@ async def count_usage_eligible_users() -> int:
 async def get_total_user_replies_today() -> int:
     value = await pool().fetchval(
         """
-        SELECT COUNT(DISTINCT tweet_id) FROM (
-            SELECT tweet_id FROM delivered_replies
-            WHERE created_at >= (date_trunc('day', NOW() AT TIME ZONE 'UTC') AT TIME ZONE 'UTC')
-              AND created_at < ((date_trunc('day', NOW() AT TIME ZONE 'UTC') + INTERVAL '1 day') AT TIME ZONE 'UTC')
-            UNION
-            SELECT tweet_id FROM x_comment_generations
-            WHERE created_at >= (date_trunc('day', NOW() AT TIME ZONE 'UTC') AT TIME ZONE 'UTC')
-              AND created_at < ((date_trunc('day', NOW() AT TIME ZONE 'UTC') + INTERVAL '1 day') AT TIME ZONE 'UTC')
-        ) activity
+        SELECT COUNT(DISTINCT tweet_id)
+        FROM delivered_replies
+        WHERE created_at >= (date_trunc('day', NOW() AT TIME ZONE 'UTC') AT TIME ZONE 'UTC')
+          AND created_at < ((date_trunc('day', NOW() AT TIME ZONE 'UTC') + INTERVAL '1 day') AT TIME ZONE 'UTC')
         """
     )
     return int(value or 0)
@@ -14328,23 +14507,76 @@ async def save_delivered(
 
 
 
-async def get_creator_daily_delivered_count(telegram_id: int) -> int:
-    """Count all successfully generated replies and With Noyra comments today (UTC)."""
+async def get_creator_daily_delivered_count(
+
+    telegram_id: int,
+
+) -> int:
+
+    """
+
+    Count replies successfully delivered to this creator during the current
+
+    UTC day. Failed attempts do not count because they never enter
+
+    delivered_replies.
+
+    """
+
     value = await pool().fetchval(
+
         """
-        SELECT
-            (SELECT COUNT(*) FROM delivered_replies
-             WHERE telegram_id=$1
-               AND created_at >= (date_trunc('day', NOW() AT TIME ZONE 'UTC') AT TIME ZONE 'UTC')
-               AND created_at < ((date_trunc('day', NOW() AT TIME ZONE 'UTC') + INTERVAL '1 day') AT TIME ZONE 'UTC'))
-          + (SELECT COUNT(*) FROM x_comment_generations
-             WHERE telegram_id=$1
-               AND created_at >= (date_trunc('day', NOW() AT TIME ZONE 'UTC') AT TIME ZONE 'UTC')
-               AND created_at < ((date_trunc('day', NOW() AT TIME ZONE 'UTC') + INTERVAL '1 day') AT TIME ZONE 'UTC')
+
+        SELECT COUNT(*)
+
+        FROM delivered_replies
+
+        WHERE telegram_id=$1
+
+          AND created_at >= date_trunc(
+
+              'day',
+
+              NOW()
+
+          )
+
+          AND created_at < (
+
+              date_trunc(
+
+                  'day',
+
+                  NOW()
+
+              )
+
+              + INTERVAL '1 day'
+
+          )
+
         """,
-        int(telegram_id),
+
+        int(
+
+            telegram_id
+
+        ),
+
     )
-    return int(value or 0)
+
+
+
+    return int(
+
+        value
+
+        or 0
+
+    )
+
+
+
 
 
 async def get_beta_daily_generation_limit() -> int:
@@ -15195,55 +15427,57 @@ async def list_reply_admin_records() -> list[dict]:
 
 
 async def get_user_daily_usage(*, page: int = 0, page_size: int = 15) -> list[dict]:
-    """Return per-account unique tweets and all successfully generated replies/comments."""
+    """Return every Noyra account, including admins and Super Admins, ranked by delivered replies."""
     clean_page = max(0, int(page))
     clean_size = max(1, min(int(page_size), 50))
     rows = await pool().fetch(
         """
         WITH accounts AS (
-            SELECT ua.telegram_id, ua.user_id,
-                   CASE
-                       WHEN COALESCE(au.active,FALSE) AND au.role='super_admin' THEN 'super_admin'
-                       WHEN COALESCE(ra.active,FALSE) OR (COALESCE(au.active,FALSE) AND au.role='admin') THEN 'admin'
-                       ELSE ua.role
-                   END AS role, ua.created_at
+            SELECT
+                ua.telegram_id,
+                ua.user_id,
+                CASE
+                    WHEN COALESCE(au.active,FALSE) AND au.role='super_admin' THEN 'super_admin'
+                    WHEN COALESCE(ra.active,FALSE)
+                      OR (COALESCE(au.active,FALSE) AND au.role='admin') THEN 'admin'
+                    ELSE ua.role
+                END AS role,
+                ua.created_at
             FROM user_accounts ua
             LEFT JOIN reply_admins ra ON ra.telegram_id=ua.telegram_id
             LEFT JOIN access_users au ON au.telegram_id=ua.telegram_id
             UNION ALL
             SELECT ra.telegram_id, NULL::text, 'admin'::text, ra.created_at
-            FROM reply_admins ra WHERE ra.active=TRUE
-              AND NOT EXISTS (SELECT 1 FROM user_accounts ua WHERE ua.telegram_id=ra.telegram_id)
+            FROM reply_admins ra
+            WHERE ra.active=TRUE
+              AND NOT EXISTS (
+                  SELECT 1 FROM user_accounts ua WHERE ua.telegram_id=ra.telegram_id
+              )
             UNION ALL
             SELECT au.telegram_id, NULL::text, 'super_admin'::text, au.updated_at
-            FROM access_users au WHERE au.active=TRUE AND au.role='super_admin'
-              AND NOT EXISTS (SELECT 1 FROM user_accounts ua WHERE ua.telegram_id=au.telegram_id)
-        ),
-        bounds AS (
-            SELECT (date_trunc('day', NOW() AT TIME ZONE 'UTC') AT TIME ZONE 'UTC') AS start_at,
-                   ((date_trunc('day', NOW() AT TIME ZONE 'UTC') + INTERVAL '1 day') AT TIME ZONE 'UTC') AS end_at
+            FROM access_users au
+            WHERE au.active=TRUE AND au.role='super_admin'
+              AND NOT EXISTS (
+                  SELECT 1 FROM user_accounts ua WHERE ua.telegram_id=au.telegram_id
+              )
         )
         SELECT a.telegram_id, a.user_id, a.role,
                COALESCE(NULLIF(BTRIM(tp.display_name), ''), 'Unnamed account') AS display_name,
                tp.username,
-               (SELECT COUNT(DISTINCT activity.tweet_id) FROM (
-                    SELECT dr.tweet_id FROM delivered_replies dr
-                    WHERE dr.telegram_id=a.telegram_id AND dr.created_at>=b.start_at AND dr.created_at<b.end_at
-                    UNION SELECT cg.tweet_id FROM x_comment_generations cg
-                    WHERE cg.telegram_id=a.telegram_id AND cg.created_at>=b.start_at AND cg.created_at<b.end_at
-               ) activity)::BIGINT AS replies_today,
-               ((SELECT COUNT(*) FROM delivered_replies dr WHERE dr.telegram_id=a.telegram_id AND dr.created_at>=b.start_at AND dr.created_at<b.end_at)
-                + (SELECT COUNT(*) FROM x_comment_generations cg WHERE cg.telegram_id=a.telegram_id AND cg.created_at>=b.start_at AND cg.created_at<b.end_at)
+               COUNT(DISTINCT dr.tweet_id) FILTER (
+                   WHERE dr.created_at >= (date_trunc('day', NOW() AT TIME ZONE 'UTC') AT TIME ZONE 'UTC')
+                     AND dr.created_at < ((date_trunc('day', NOW() AT TIME ZONE 'UTC') + INTERVAL '1 day') AT TIME ZONE 'UTC')
+               )::BIGINT AS replies_today,
+               COUNT(dr.id) FILTER (
+                   WHERE dr.created_at >= (date_trunc('day', NOW() AT TIME ZONE 'UTC') AT TIME ZONE 'UTC')
+                     AND dr.created_at < ((date_trunc('day', NOW() AT TIME ZONE 'UTC') + INTERVAL '1 day') AT TIME ZONE 'UTC')
                )::BIGINT AS successful_replies_today,
-               (SELECT COUNT(DISTINCT activity.tweet_id) FROM (
-                    SELECT dr.tweet_id FROM delivered_replies dr WHERE dr.telegram_id=a.telegram_id
-                    UNION SELECT cg.tweet_id FROM x_comment_generations cg WHERE cg.telegram_id=a.telegram_id
-               ) activity)::BIGINT AS replies_total
+               COUNT(DISTINCT dr.tweet_id)::BIGINT AS replies_total
         FROM accounts a
         LEFT JOIN telegram_profiles tp ON tp.telegram_id=a.telegram_id
-        CROSS JOIN bounds b
-        GROUP BY a.telegram_id,a.user_id,a.role,tp.display_name,tp.username,a.created_at,b.start_at,b.end_at
-        ORDER BY replies_today DESC,successful_replies_today DESC,a.created_at DESC
+        LEFT JOIN delivered_replies dr ON dr.telegram_id=a.telegram_id
+        GROUP BY a.telegram_id, a.user_id, a.role, tp.display_name, tp.username, a.created_at
+        ORDER BY replies_today DESC, replies_total DESC, a.created_at DESC
         LIMIT $1 OFFSET $2
         """,
         clean_size, clean_page * clean_size,
@@ -15269,15 +15503,10 @@ async def count_usage_eligible_users() -> int:
 async def get_total_user_replies_today() -> int:
     value = await pool().fetchval(
         """
-        SELECT COUNT(DISTINCT tweet_id) FROM (
-            SELECT tweet_id FROM delivered_replies
-            WHERE created_at >= (date_trunc('day', NOW() AT TIME ZONE 'UTC') AT TIME ZONE 'UTC')
-              AND created_at < ((date_trunc('day', NOW() AT TIME ZONE 'UTC') + INTERVAL '1 day') AT TIME ZONE 'UTC')
-            UNION
-            SELECT tweet_id FROM x_comment_generations
-            WHERE created_at >= (date_trunc('day', NOW() AT TIME ZONE 'UTC') AT TIME ZONE 'UTC')
-              AND created_at < ((date_trunc('day', NOW() AT TIME ZONE 'UTC') + INTERVAL '1 day') AT TIME ZONE 'UTC')
-        ) activity
+        SELECT COUNT(DISTINCT tweet_id)
+        FROM delivered_replies
+        WHERE created_at >= (date_trunc('day', NOW() AT TIME ZONE 'UTC') AT TIME ZONE 'UTC')
+          AND created_at < ((date_trunc('day', NOW() AT TIME ZONE 'UTC') + INTERVAL '1 day') AT TIME ZONE 'UTC')
         """
     )
     return int(value or 0)
@@ -17958,23 +18187,76 @@ async def save_delivered(
 
 
 
-async def get_creator_daily_delivered_count(telegram_id: int) -> int:
-    """Count all successfully generated replies and With Noyra comments today (UTC)."""
+async def get_creator_daily_delivered_count(
+
+    telegram_id: int,
+
+) -> int:
+
+    """
+
+    Count replies successfully delivered to this creator during the current
+
+    UTC day. Failed attempts do not count because they never enter
+
+    delivered_replies.
+
+    """
+
     value = await pool().fetchval(
+
         """
-        SELECT
-            (SELECT COUNT(*) FROM delivered_replies
-             WHERE telegram_id=$1
-               AND created_at >= (date_trunc('day', NOW() AT TIME ZONE 'UTC') AT TIME ZONE 'UTC')
-               AND created_at < ((date_trunc('day', NOW() AT TIME ZONE 'UTC') + INTERVAL '1 day') AT TIME ZONE 'UTC'))
-          + (SELECT COUNT(*) FROM x_comment_generations
-             WHERE telegram_id=$1
-               AND created_at >= (date_trunc('day', NOW() AT TIME ZONE 'UTC') AT TIME ZONE 'UTC')
-               AND created_at < ((date_trunc('day', NOW() AT TIME ZONE 'UTC') + INTERVAL '1 day') AT TIME ZONE 'UTC')
+
+        SELECT COUNT(*)
+
+        FROM delivered_replies
+
+        WHERE telegram_id=$1
+
+          AND created_at >= date_trunc(
+
+              'day',
+
+              NOW()
+
+          )
+
+          AND created_at < (
+
+              date_trunc(
+
+                  'day',
+
+                  NOW()
+
+              )
+
+              + INTERVAL '1 day'
+
+          )
+
         """,
-        int(telegram_id),
+
+        int(
+
+            telegram_id
+
+        ),
+
     )
-    return int(value or 0)
+
+
+
+    return int(
+
+        value
+
+        or 0
+
+    )
+
+
+
 
 
 async def get_beta_daily_generation_limit() -> int:
@@ -18825,55 +19107,57 @@ async def list_reply_admin_records() -> list[dict]:
 
 
 async def get_user_daily_usage(*, page: int = 0, page_size: int = 15) -> list[dict]:
-    """Return per-account unique tweets and all successfully generated replies/comments."""
+    """Return every Noyra account, including admins and Super Admins, ranked by delivered replies."""
     clean_page = max(0, int(page))
     clean_size = max(1, min(int(page_size), 50))
     rows = await pool().fetch(
         """
         WITH accounts AS (
-            SELECT ua.telegram_id, ua.user_id,
-                   CASE
-                       WHEN COALESCE(au.active,FALSE) AND au.role='super_admin' THEN 'super_admin'
-                       WHEN COALESCE(ra.active,FALSE) OR (COALESCE(au.active,FALSE) AND au.role='admin') THEN 'admin'
-                       ELSE ua.role
-                   END AS role, ua.created_at
+            SELECT
+                ua.telegram_id,
+                ua.user_id,
+                CASE
+                    WHEN COALESCE(au.active,FALSE) AND au.role='super_admin' THEN 'super_admin'
+                    WHEN COALESCE(ra.active,FALSE)
+                      OR (COALESCE(au.active,FALSE) AND au.role='admin') THEN 'admin'
+                    ELSE ua.role
+                END AS role,
+                ua.created_at
             FROM user_accounts ua
             LEFT JOIN reply_admins ra ON ra.telegram_id=ua.telegram_id
             LEFT JOIN access_users au ON au.telegram_id=ua.telegram_id
             UNION ALL
             SELECT ra.telegram_id, NULL::text, 'admin'::text, ra.created_at
-            FROM reply_admins ra WHERE ra.active=TRUE
-              AND NOT EXISTS (SELECT 1 FROM user_accounts ua WHERE ua.telegram_id=ra.telegram_id)
+            FROM reply_admins ra
+            WHERE ra.active=TRUE
+              AND NOT EXISTS (
+                  SELECT 1 FROM user_accounts ua WHERE ua.telegram_id=ra.telegram_id
+              )
             UNION ALL
             SELECT au.telegram_id, NULL::text, 'super_admin'::text, au.updated_at
-            FROM access_users au WHERE au.active=TRUE AND au.role='super_admin'
-              AND NOT EXISTS (SELECT 1 FROM user_accounts ua WHERE ua.telegram_id=au.telegram_id)
-        ),
-        bounds AS (
-            SELECT (date_trunc('day', NOW() AT TIME ZONE 'UTC') AT TIME ZONE 'UTC') AS start_at,
-                   ((date_trunc('day', NOW() AT TIME ZONE 'UTC') + INTERVAL '1 day') AT TIME ZONE 'UTC') AS end_at
+            FROM access_users au
+            WHERE au.active=TRUE AND au.role='super_admin'
+              AND NOT EXISTS (
+                  SELECT 1 FROM user_accounts ua WHERE ua.telegram_id=au.telegram_id
+              )
         )
         SELECT a.telegram_id, a.user_id, a.role,
                COALESCE(NULLIF(BTRIM(tp.display_name), ''), 'Unnamed account') AS display_name,
                tp.username,
-               (SELECT COUNT(DISTINCT activity.tweet_id) FROM (
-                    SELECT dr.tweet_id FROM delivered_replies dr
-                    WHERE dr.telegram_id=a.telegram_id AND dr.created_at>=b.start_at AND dr.created_at<b.end_at
-                    UNION SELECT cg.tweet_id FROM x_comment_generations cg
-                    WHERE cg.telegram_id=a.telegram_id AND cg.created_at>=b.start_at AND cg.created_at<b.end_at
-               ) activity)::BIGINT AS replies_today,
-               ((SELECT COUNT(*) FROM delivered_replies dr WHERE dr.telegram_id=a.telegram_id AND dr.created_at>=b.start_at AND dr.created_at<b.end_at)
-                + (SELECT COUNT(*) FROM x_comment_generations cg WHERE cg.telegram_id=a.telegram_id AND cg.created_at>=b.start_at AND cg.created_at<b.end_at)
+               COUNT(DISTINCT dr.tweet_id) FILTER (
+                   WHERE dr.created_at >= (date_trunc('day', NOW() AT TIME ZONE 'UTC') AT TIME ZONE 'UTC')
+                     AND dr.created_at < ((date_trunc('day', NOW() AT TIME ZONE 'UTC') + INTERVAL '1 day') AT TIME ZONE 'UTC')
+               )::BIGINT AS replies_today,
+               COUNT(dr.id) FILTER (
+                   WHERE dr.created_at >= (date_trunc('day', NOW() AT TIME ZONE 'UTC') AT TIME ZONE 'UTC')
+                     AND dr.created_at < ((date_trunc('day', NOW() AT TIME ZONE 'UTC') + INTERVAL '1 day') AT TIME ZONE 'UTC')
                )::BIGINT AS successful_replies_today,
-               (SELECT COUNT(DISTINCT activity.tweet_id) FROM (
-                    SELECT dr.tweet_id FROM delivered_replies dr WHERE dr.telegram_id=a.telegram_id
-                    UNION SELECT cg.tweet_id FROM x_comment_generations cg WHERE cg.telegram_id=a.telegram_id
-               ) activity)::BIGINT AS replies_total
+               COUNT(DISTINCT dr.tweet_id)::BIGINT AS replies_total
         FROM accounts a
         LEFT JOIN telegram_profiles tp ON tp.telegram_id=a.telegram_id
-        CROSS JOIN bounds b
-        GROUP BY a.telegram_id,a.user_id,a.role,tp.display_name,tp.username,a.created_at,b.start_at,b.end_at
-        ORDER BY replies_today DESC,successful_replies_today DESC,a.created_at DESC
+        LEFT JOIN delivered_replies dr ON dr.telegram_id=a.telegram_id
+        GROUP BY a.telegram_id, a.user_id, a.role, tp.display_name, tp.username, a.created_at
+        ORDER BY replies_today DESC, replies_total DESC, a.created_at DESC
         LIMIT $1 OFFSET $2
         """,
         clean_size, clean_page * clean_size,
@@ -18899,15 +19183,10 @@ async def count_usage_eligible_users() -> int:
 async def get_total_user_replies_today() -> int:
     value = await pool().fetchval(
         """
-        SELECT COUNT(DISTINCT tweet_id) FROM (
-            SELECT tweet_id FROM delivered_replies
-            WHERE created_at >= (date_trunc('day', NOW() AT TIME ZONE 'UTC') AT TIME ZONE 'UTC')
-              AND created_at < ((date_trunc('day', NOW() AT TIME ZONE 'UTC') + INTERVAL '1 day') AT TIME ZONE 'UTC')
-            UNION
-            SELECT tweet_id FROM x_comment_generations
-            WHERE created_at >= (date_trunc('day', NOW() AT TIME ZONE 'UTC') AT TIME ZONE 'UTC')
-              AND created_at < ((date_trunc('day', NOW() AT TIME ZONE 'UTC') + INTERVAL '1 day') AT TIME ZONE 'UTC')
-        ) activity
+        SELECT COUNT(DISTINCT tweet_id)
+        FROM delivered_replies
+        WHERE created_at >= (date_trunc('day', NOW() AT TIME ZONE 'UTC') AT TIME ZONE 'UTC')
+          AND created_at < ((date_trunc('day', NOW() AT TIME ZONE 'UTC') + INTERVAL '1 day') AT TIME ZONE 'UTC')
         """
     )
     return int(value or 0)
@@ -21588,23 +21867,76 @@ async def save_delivered(
 
 
 
-async def get_creator_daily_delivered_count(telegram_id: int) -> int:
-    """Count all successfully generated replies and With Noyra comments today (UTC)."""
+async def get_creator_daily_delivered_count(
+
+    telegram_id: int,
+
+) -> int:
+
+    """
+
+    Count replies successfully delivered to this creator during the current
+
+    UTC day. Failed attempts do not count because they never enter
+
+    delivered_replies.
+
+    """
+
     value = await pool().fetchval(
+
         """
-        SELECT
-            (SELECT COUNT(*) FROM delivered_replies
-             WHERE telegram_id=$1
-               AND created_at >= (date_trunc('day', NOW() AT TIME ZONE 'UTC') AT TIME ZONE 'UTC')
-               AND created_at < ((date_trunc('day', NOW() AT TIME ZONE 'UTC') + INTERVAL '1 day') AT TIME ZONE 'UTC'))
-          + (SELECT COUNT(*) FROM x_comment_generations
-             WHERE telegram_id=$1
-               AND created_at >= (date_trunc('day', NOW() AT TIME ZONE 'UTC') AT TIME ZONE 'UTC')
-               AND created_at < ((date_trunc('day', NOW() AT TIME ZONE 'UTC') + INTERVAL '1 day') AT TIME ZONE 'UTC')
+
+        SELECT COUNT(*)
+
+        FROM delivered_replies
+
+        WHERE telegram_id=$1
+
+          AND created_at >= date_trunc(
+
+              'day',
+
+              NOW()
+
+          )
+
+          AND created_at < (
+
+              date_trunc(
+
+                  'day',
+
+                  NOW()
+
+              )
+
+              + INTERVAL '1 day'
+
+          )
+
         """,
-        int(telegram_id),
+
+        int(
+
+            telegram_id
+
+        ),
+
     )
-    return int(value or 0)
+
+
+
+    return int(
+
+        value
+
+        or 0
+
+    )
+
+
+
 
 
 async def get_beta_daily_generation_limit() -> int:
@@ -22455,55 +22787,57 @@ async def list_reply_admin_records() -> list[dict]:
 
 
 async def get_user_daily_usage(*, page: int = 0, page_size: int = 15) -> list[dict]:
-    """Return per-account unique tweets and all successfully generated replies/comments."""
+    """Return every Noyra account, including admins and Super Admins, ranked by delivered replies."""
     clean_page = max(0, int(page))
     clean_size = max(1, min(int(page_size), 50))
     rows = await pool().fetch(
         """
         WITH accounts AS (
-            SELECT ua.telegram_id, ua.user_id,
-                   CASE
-                       WHEN COALESCE(au.active,FALSE) AND au.role='super_admin' THEN 'super_admin'
-                       WHEN COALESCE(ra.active,FALSE) OR (COALESCE(au.active,FALSE) AND au.role='admin') THEN 'admin'
-                       ELSE ua.role
-                   END AS role, ua.created_at
+            SELECT
+                ua.telegram_id,
+                ua.user_id,
+                CASE
+                    WHEN COALESCE(au.active,FALSE) AND au.role='super_admin' THEN 'super_admin'
+                    WHEN COALESCE(ra.active,FALSE)
+                      OR (COALESCE(au.active,FALSE) AND au.role='admin') THEN 'admin'
+                    ELSE ua.role
+                END AS role,
+                ua.created_at
             FROM user_accounts ua
             LEFT JOIN reply_admins ra ON ra.telegram_id=ua.telegram_id
             LEFT JOIN access_users au ON au.telegram_id=ua.telegram_id
             UNION ALL
             SELECT ra.telegram_id, NULL::text, 'admin'::text, ra.created_at
-            FROM reply_admins ra WHERE ra.active=TRUE
-              AND NOT EXISTS (SELECT 1 FROM user_accounts ua WHERE ua.telegram_id=ra.telegram_id)
+            FROM reply_admins ra
+            WHERE ra.active=TRUE
+              AND NOT EXISTS (
+                  SELECT 1 FROM user_accounts ua WHERE ua.telegram_id=ra.telegram_id
+              )
             UNION ALL
             SELECT au.telegram_id, NULL::text, 'super_admin'::text, au.updated_at
-            FROM access_users au WHERE au.active=TRUE AND au.role='super_admin'
-              AND NOT EXISTS (SELECT 1 FROM user_accounts ua WHERE ua.telegram_id=au.telegram_id)
-        ),
-        bounds AS (
-            SELECT (date_trunc('day', NOW() AT TIME ZONE 'UTC') AT TIME ZONE 'UTC') AS start_at,
-                   ((date_trunc('day', NOW() AT TIME ZONE 'UTC') + INTERVAL '1 day') AT TIME ZONE 'UTC') AS end_at
+            FROM access_users au
+            WHERE au.active=TRUE AND au.role='super_admin'
+              AND NOT EXISTS (
+                  SELECT 1 FROM user_accounts ua WHERE ua.telegram_id=au.telegram_id
+              )
         )
         SELECT a.telegram_id, a.user_id, a.role,
                COALESCE(NULLIF(BTRIM(tp.display_name), ''), 'Unnamed account') AS display_name,
                tp.username,
-               (SELECT COUNT(DISTINCT activity.tweet_id) FROM (
-                    SELECT dr.tweet_id FROM delivered_replies dr
-                    WHERE dr.telegram_id=a.telegram_id AND dr.created_at>=b.start_at AND dr.created_at<b.end_at
-                    UNION SELECT cg.tweet_id FROM x_comment_generations cg
-                    WHERE cg.telegram_id=a.telegram_id AND cg.created_at>=b.start_at AND cg.created_at<b.end_at
-               ) activity)::BIGINT AS replies_today,
-               ((SELECT COUNT(*) FROM delivered_replies dr WHERE dr.telegram_id=a.telegram_id AND dr.created_at>=b.start_at AND dr.created_at<b.end_at)
-                + (SELECT COUNT(*) FROM x_comment_generations cg WHERE cg.telegram_id=a.telegram_id AND cg.created_at>=b.start_at AND cg.created_at<b.end_at)
+               COUNT(DISTINCT dr.tweet_id) FILTER (
+                   WHERE dr.created_at >= (date_trunc('day', NOW() AT TIME ZONE 'UTC') AT TIME ZONE 'UTC')
+                     AND dr.created_at < ((date_trunc('day', NOW() AT TIME ZONE 'UTC') + INTERVAL '1 day') AT TIME ZONE 'UTC')
+               )::BIGINT AS replies_today,
+               COUNT(dr.id) FILTER (
+                   WHERE dr.created_at >= (date_trunc('day', NOW() AT TIME ZONE 'UTC') AT TIME ZONE 'UTC')
+                     AND dr.created_at < ((date_trunc('day', NOW() AT TIME ZONE 'UTC') + INTERVAL '1 day') AT TIME ZONE 'UTC')
                )::BIGINT AS successful_replies_today,
-               (SELECT COUNT(DISTINCT activity.tweet_id) FROM (
-                    SELECT dr.tweet_id FROM delivered_replies dr WHERE dr.telegram_id=a.telegram_id
-                    UNION SELECT cg.tweet_id FROM x_comment_generations cg WHERE cg.telegram_id=a.telegram_id
-               ) activity)::BIGINT AS replies_total
+               COUNT(DISTINCT dr.tweet_id)::BIGINT AS replies_total
         FROM accounts a
         LEFT JOIN telegram_profiles tp ON tp.telegram_id=a.telegram_id
-        CROSS JOIN bounds b
-        GROUP BY a.telegram_id,a.user_id,a.role,tp.display_name,tp.username,a.created_at,b.start_at,b.end_at
-        ORDER BY replies_today DESC,successful_replies_today DESC,a.created_at DESC
+        LEFT JOIN delivered_replies dr ON dr.telegram_id=a.telegram_id
+        GROUP BY a.telegram_id, a.user_id, a.role, tp.display_name, tp.username, a.created_at
+        ORDER BY replies_today DESC, replies_total DESC, a.created_at DESC
         LIMIT $1 OFFSET $2
         """,
         clean_size, clean_page * clean_size,
@@ -22529,15 +22863,10 @@ async def count_usage_eligible_users() -> int:
 async def get_total_user_replies_today() -> int:
     value = await pool().fetchval(
         """
-        SELECT COUNT(DISTINCT tweet_id) FROM (
-            SELECT tweet_id FROM delivered_replies
-            WHERE created_at >= (date_trunc('day', NOW() AT TIME ZONE 'UTC') AT TIME ZONE 'UTC')
-              AND created_at < ((date_trunc('day', NOW() AT TIME ZONE 'UTC') + INTERVAL '1 day') AT TIME ZONE 'UTC')
-            UNION
-            SELECT tweet_id FROM x_comment_generations
-            WHERE created_at >= (date_trunc('day', NOW() AT TIME ZONE 'UTC') AT TIME ZONE 'UTC')
-              AND created_at < ((date_trunc('day', NOW() AT TIME ZONE 'UTC') + INTERVAL '1 day') AT TIME ZONE 'UTC')
-        ) activity
+        SELECT COUNT(DISTINCT tweet_id)
+        FROM delivered_replies
+        WHERE created_at >= (date_trunc('day', NOW() AT TIME ZONE 'UTC') AT TIME ZONE 'UTC')
+          AND created_at < ((date_trunc('day', NOW() AT TIME ZONE 'UTC') + INTERVAL '1 day') AT TIME ZONE 'UTC')
         """
     )
     return int(value or 0)
@@ -25218,23 +25547,76 @@ async def save_delivered(
 
 
 
-async def get_creator_daily_delivered_count(telegram_id: int) -> int:
-    """Count all successfully generated replies and With Noyra comments today (UTC)."""
+async def get_creator_daily_delivered_count(
+
+    telegram_id: int,
+
+) -> int:
+
+    """
+
+    Count replies successfully delivered to this creator during the current
+
+    UTC day. Failed attempts do not count because they never enter
+
+    delivered_replies.
+
+    """
+
     value = await pool().fetchval(
+
         """
-        SELECT
-            (SELECT COUNT(*) FROM delivered_replies
-             WHERE telegram_id=$1
-               AND created_at >= (date_trunc('day', NOW() AT TIME ZONE 'UTC') AT TIME ZONE 'UTC')
-               AND created_at < ((date_trunc('day', NOW() AT TIME ZONE 'UTC') + INTERVAL '1 day') AT TIME ZONE 'UTC'))
-          + (SELECT COUNT(*) FROM x_comment_generations
-             WHERE telegram_id=$1
-               AND created_at >= (date_trunc('day', NOW() AT TIME ZONE 'UTC') AT TIME ZONE 'UTC')
-               AND created_at < ((date_trunc('day', NOW() AT TIME ZONE 'UTC') + INTERVAL '1 day') AT TIME ZONE 'UTC')
+
+        SELECT COUNT(*)
+
+        FROM delivered_replies
+
+        WHERE telegram_id=$1
+
+          AND created_at >= date_trunc(
+
+              'day',
+
+              NOW()
+
+          )
+
+          AND created_at < (
+
+              date_trunc(
+
+                  'day',
+
+                  NOW()
+
+              )
+
+              + INTERVAL '1 day'
+
+          )
+
         """,
-        int(telegram_id),
+
+        int(
+
+            telegram_id
+
+        ),
+
     )
-    return int(value or 0)
+
+
+
+    return int(
+
+        value
+
+        or 0
+
+    )
+
+
+
 
 
 async def get_beta_daily_generation_limit() -> int:
@@ -26085,55 +26467,57 @@ async def list_reply_admin_records() -> list[dict]:
 
 
 async def get_user_daily_usage(*, page: int = 0, page_size: int = 15) -> list[dict]:
-    """Return per-account unique tweets and all successfully generated replies/comments."""
+    """Return every Noyra account, including admins and Super Admins, ranked by delivered replies."""
     clean_page = max(0, int(page))
     clean_size = max(1, min(int(page_size), 50))
     rows = await pool().fetch(
         """
         WITH accounts AS (
-            SELECT ua.telegram_id, ua.user_id,
-                   CASE
-                       WHEN COALESCE(au.active,FALSE) AND au.role='super_admin' THEN 'super_admin'
-                       WHEN COALESCE(ra.active,FALSE) OR (COALESCE(au.active,FALSE) AND au.role='admin') THEN 'admin'
-                       ELSE ua.role
-                   END AS role, ua.created_at
+            SELECT
+                ua.telegram_id,
+                ua.user_id,
+                CASE
+                    WHEN COALESCE(au.active,FALSE) AND au.role='super_admin' THEN 'super_admin'
+                    WHEN COALESCE(ra.active,FALSE)
+                      OR (COALESCE(au.active,FALSE) AND au.role='admin') THEN 'admin'
+                    ELSE ua.role
+                END AS role,
+                ua.created_at
             FROM user_accounts ua
             LEFT JOIN reply_admins ra ON ra.telegram_id=ua.telegram_id
             LEFT JOIN access_users au ON au.telegram_id=ua.telegram_id
             UNION ALL
             SELECT ra.telegram_id, NULL::text, 'admin'::text, ra.created_at
-            FROM reply_admins ra WHERE ra.active=TRUE
-              AND NOT EXISTS (SELECT 1 FROM user_accounts ua WHERE ua.telegram_id=ra.telegram_id)
+            FROM reply_admins ra
+            WHERE ra.active=TRUE
+              AND NOT EXISTS (
+                  SELECT 1 FROM user_accounts ua WHERE ua.telegram_id=ra.telegram_id
+              )
             UNION ALL
             SELECT au.telegram_id, NULL::text, 'super_admin'::text, au.updated_at
-            FROM access_users au WHERE au.active=TRUE AND au.role='super_admin'
-              AND NOT EXISTS (SELECT 1 FROM user_accounts ua WHERE ua.telegram_id=au.telegram_id)
-        ),
-        bounds AS (
-            SELECT (date_trunc('day', NOW() AT TIME ZONE 'UTC') AT TIME ZONE 'UTC') AS start_at,
-                   ((date_trunc('day', NOW() AT TIME ZONE 'UTC') + INTERVAL '1 day') AT TIME ZONE 'UTC') AS end_at
+            FROM access_users au
+            WHERE au.active=TRUE AND au.role='super_admin'
+              AND NOT EXISTS (
+                  SELECT 1 FROM user_accounts ua WHERE ua.telegram_id=au.telegram_id
+              )
         )
         SELECT a.telegram_id, a.user_id, a.role,
                COALESCE(NULLIF(BTRIM(tp.display_name), ''), 'Unnamed account') AS display_name,
                tp.username,
-               (SELECT COUNT(DISTINCT activity.tweet_id) FROM (
-                    SELECT dr.tweet_id FROM delivered_replies dr
-                    WHERE dr.telegram_id=a.telegram_id AND dr.created_at>=b.start_at AND dr.created_at<b.end_at
-                    UNION SELECT cg.tweet_id FROM x_comment_generations cg
-                    WHERE cg.telegram_id=a.telegram_id AND cg.created_at>=b.start_at AND cg.created_at<b.end_at
-               ) activity)::BIGINT AS replies_today,
-               ((SELECT COUNT(*) FROM delivered_replies dr WHERE dr.telegram_id=a.telegram_id AND dr.created_at>=b.start_at AND dr.created_at<b.end_at)
-                + (SELECT COUNT(*) FROM x_comment_generations cg WHERE cg.telegram_id=a.telegram_id AND cg.created_at>=b.start_at AND cg.created_at<b.end_at)
+               COUNT(DISTINCT dr.tweet_id) FILTER (
+                   WHERE dr.created_at >= (date_trunc('day', NOW() AT TIME ZONE 'UTC') AT TIME ZONE 'UTC')
+                     AND dr.created_at < ((date_trunc('day', NOW() AT TIME ZONE 'UTC') + INTERVAL '1 day') AT TIME ZONE 'UTC')
+               )::BIGINT AS replies_today,
+               COUNT(dr.id) FILTER (
+                   WHERE dr.created_at >= (date_trunc('day', NOW() AT TIME ZONE 'UTC') AT TIME ZONE 'UTC')
+                     AND dr.created_at < ((date_trunc('day', NOW() AT TIME ZONE 'UTC') + INTERVAL '1 day') AT TIME ZONE 'UTC')
                )::BIGINT AS successful_replies_today,
-               (SELECT COUNT(DISTINCT activity.tweet_id) FROM (
-                    SELECT dr.tweet_id FROM delivered_replies dr WHERE dr.telegram_id=a.telegram_id
-                    UNION SELECT cg.tweet_id FROM x_comment_generations cg WHERE cg.telegram_id=a.telegram_id
-               ) activity)::BIGINT AS replies_total
+               COUNT(DISTINCT dr.tweet_id)::BIGINT AS replies_total
         FROM accounts a
         LEFT JOIN telegram_profiles tp ON tp.telegram_id=a.telegram_id
-        CROSS JOIN bounds b
-        GROUP BY a.telegram_id,a.user_id,a.role,tp.display_name,tp.username,a.created_at,b.start_at,b.end_at
-        ORDER BY replies_today DESC,successful_replies_today DESC,a.created_at DESC
+        LEFT JOIN delivered_replies dr ON dr.telegram_id=a.telegram_id
+        GROUP BY a.telegram_id, a.user_id, a.role, tp.display_name, tp.username, a.created_at
+        ORDER BY replies_today DESC, replies_total DESC, a.created_at DESC
         LIMIT $1 OFFSET $2
         """,
         clean_size, clean_page * clean_size,
@@ -26159,15 +26543,10 @@ async def count_usage_eligible_users() -> int:
 async def get_total_user_replies_today() -> int:
     value = await pool().fetchval(
         """
-        SELECT COUNT(DISTINCT tweet_id) FROM (
-            SELECT tweet_id FROM delivered_replies
-            WHERE created_at >= (date_trunc('day', NOW() AT TIME ZONE 'UTC') AT TIME ZONE 'UTC')
-              AND created_at < ((date_trunc('day', NOW() AT TIME ZONE 'UTC') + INTERVAL '1 day') AT TIME ZONE 'UTC')
-            UNION
-            SELECT tweet_id FROM x_comment_generations
-            WHERE created_at >= (date_trunc('day', NOW() AT TIME ZONE 'UTC') AT TIME ZONE 'UTC')
-              AND created_at < ((date_trunc('day', NOW() AT TIME ZONE 'UTC') + INTERVAL '1 day') AT TIME ZONE 'UTC')
-        ) activity
+        SELECT COUNT(DISTINCT tweet_id)
+        FROM delivered_replies
+        WHERE created_at >= (date_trunc('day', NOW() AT TIME ZONE 'UTC') AT TIME ZONE 'UTC')
+          AND created_at < ((date_trunc('day', NOW() AT TIME ZONE 'UTC') + INTERVAL '1 day') AT TIME ZONE 'UTC')
         """
     )
     return int(value or 0)
@@ -28848,23 +29227,76 @@ async def save_delivered(
 
 
 
-async def get_creator_daily_delivered_count(telegram_id: int) -> int:
-    """Count all successfully generated replies and With Noyra comments today (UTC)."""
+async def get_creator_daily_delivered_count(
+
+    telegram_id: int,
+
+) -> int:
+
+    """
+
+    Count replies successfully delivered to this creator during the current
+
+    UTC day. Failed attempts do not count because they never enter
+
+    delivered_replies.
+
+    """
+
     value = await pool().fetchval(
+
         """
-        SELECT
-            (SELECT COUNT(*) FROM delivered_replies
-             WHERE telegram_id=$1
-               AND created_at >= (date_trunc('day', NOW() AT TIME ZONE 'UTC') AT TIME ZONE 'UTC')
-               AND created_at < ((date_trunc('day', NOW() AT TIME ZONE 'UTC') + INTERVAL '1 day') AT TIME ZONE 'UTC'))
-          + (SELECT COUNT(*) FROM x_comment_generations
-             WHERE telegram_id=$1
-               AND created_at >= (date_trunc('day', NOW() AT TIME ZONE 'UTC') AT TIME ZONE 'UTC')
-               AND created_at < ((date_trunc('day', NOW() AT TIME ZONE 'UTC') + INTERVAL '1 day') AT TIME ZONE 'UTC')
+
+        SELECT COUNT(*)
+
+        FROM delivered_replies
+
+        WHERE telegram_id=$1
+
+          AND created_at >= date_trunc(
+
+              'day',
+
+              NOW()
+
+          )
+
+          AND created_at < (
+
+              date_trunc(
+
+                  'day',
+
+                  NOW()
+
+              )
+
+              + INTERVAL '1 day'
+
+          )
+
         """,
-        int(telegram_id),
+
+        int(
+
+            telegram_id
+
+        ),
+
     )
-    return int(value or 0)
+
+
+
+    return int(
+
+        value
+
+        or 0
+
+    )
+
+
+
 
 
 async def get_beta_daily_generation_limit() -> int:
@@ -29715,55 +30147,57 @@ async def list_reply_admin_records() -> list[dict]:
 
 
 async def get_user_daily_usage(*, page: int = 0, page_size: int = 15) -> list[dict]:
-    """Return per-account unique tweets and all successfully generated replies/comments."""
+    """Return every Noyra account, including admins and Super Admins, ranked by delivered replies."""
     clean_page = max(0, int(page))
     clean_size = max(1, min(int(page_size), 50))
     rows = await pool().fetch(
         """
         WITH accounts AS (
-            SELECT ua.telegram_id, ua.user_id,
-                   CASE
-                       WHEN COALESCE(au.active,FALSE) AND au.role='super_admin' THEN 'super_admin'
-                       WHEN COALESCE(ra.active,FALSE) OR (COALESCE(au.active,FALSE) AND au.role='admin') THEN 'admin'
-                       ELSE ua.role
-                   END AS role, ua.created_at
+            SELECT
+                ua.telegram_id,
+                ua.user_id,
+                CASE
+                    WHEN COALESCE(au.active,FALSE) AND au.role='super_admin' THEN 'super_admin'
+                    WHEN COALESCE(ra.active,FALSE)
+                      OR (COALESCE(au.active,FALSE) AND au.role='admin') THEN 'admin'
+                    ELSE ua.role
+                END AS role,
+                ua.created_at
             FROM user_accounts ua
             LEFT JOIN reply_admins ra ON ra.telegram_id=ua.telegram_id
             LEFT JOIN access_users au ON au.telegram_id=ua.telegram_id
             UNION ALL
             SELECT ra.telegram_id, NULL::text, 'admin'::text, ra.created_at
-            FROM reply_admins ra WHERE ra.active=TRUE
-              AND NOT EXISTS (SELECT 1 FROM user_accounts ua WHERE ua.telegram_id=ra.telegram_id)
+            FROM reply_admins ra
+            WHERE ra.active=TRUE
+              AND NOT EXISTS (
+                  SELECT 1 FROM user_accounts ua WHERE ua.telegram_id=ra.telegram_id
+              )
             UNION ALL
             SELECT au.telegram_id, NULL::text, 'super_admin'::text, au.updated_at
-            FROM access_users au WHERE au.active=TRUE AND au.role='super_admin'
-              AND NOT EXISTS (SELECT 1 FROM user_accounts ua WHERE ua.telegram_id=au.telegram_id)
-        ),
-        bounds AS (
-            SELECT (date_trunc('day', NOW() AT TIME ZONE 'UTC') AT TIME ZONE 'UTC') AS start_at,
-                   ((date_trunc('day', NOW() AT TIME ZONE 'UTC') + INTERVAL '1 day') AT TIME ZONE 'UTC') AS end_at
+            FROM access_users au
+            WHERE au.active=TRUE AND au.role='super_admin'
+              AND NOT EXISTS (
+                  SELECT 1 FROM user_accounts ua WHERE ua.telegram_id=au.telegram_id
+              )
         )
         SELECT a.telegram_id, a.user_id, a.role,
                COALESCE(NULLIF(BTRIM(tp.display_name), ''), 'Unnamed account') AS display_name,
                tp.username,
-               (SELECT COUNT(DISTINCT activity.tweet_id) FROM (
-                    SELECT dr.tweet_id FROM delivered_replies dr
-                    WHERE dr.telegram_id=a.telegram_id AND dr.created_at>=b.start_at AND dr.created_at<b.end_at
-                    UNION SELECT cg.tweet_id FROM x_comment_generations cg
-                    WHERE cg.telegram_id=a.telegram_id AND cg.created_at>=b.start_at AND cg.created_at<b.end_at
-               ) activity)::BIGINT AS replies_today,
-               ((SELECT COUNT(*) FROM delivered_replies dr WHERE dr.telegram_id=a.telegram_id AND dr.created_at>=b.start_at AND dr.created_at<b.end_at)
-                + (SELECT COUNT(*) FROM x_comment_generations cg WHERE cg.telegram_id=a.telegram_id AND cg.created_at>=b.start_at AND cg.created_at<b.end_at)
+               COUNT(DISTINCT dr.tweet_id) FILTER (
+                   WHERE dr.created_at >= (date_trunc('day', NOW() AT TIME ZONE 'UTC') AT TIME ZONE 'UTC')
+                     AND dr.created_at < ((date_trunc('day', NOW() AT TIME ZONE 'UTC') + INTERVAL '1 day') AT TIME ZONE 'UTC')
+               )::BIGINT AS replies_today,
+               COUNT(dr.id) FILTER (
+                   WHERE dr.created_at >= (date_trunc('day', NOW() AT TIME ZONE 'UTC') AT TIME ZONE 'UTC')
+                     AND dr.created_at < ((date_trunc('day', NOW() AT TIME ZONE 'UTC') + INTERVAL '1 day') AT TIME ZONE 'UTC')
                )::BIGINT AS successful_replies_today,
-               (SELECT COUNT(DISTINCT activity.tweet_id) FROM (
-                    SELECT dr.tweet_id FROM delivered_replies dr WHERE dr.telegram_id=a.telegram_id
-                    UNION SELECT cg.tweet_id FROM x_comment_generations cg WHERE cg.telegram_id=a.telegram_id
-               ) activity)::BIGINT AS replies_total
+               COUNT(DISTINCT dr.tweet_id)::BIGINT AS replies_total
         FROM accounts a
         LEFT JOIN telegram_profiles tp ON tp.telegram_id=a.telegram_id
-        CROSS JOIN bounds b
-        GROUP BY a.telegram_id,a.user_id,a.role,tp.display_name,tp.username,a.created_at,b.start_at,b.end_at
-        ORDER BY replies_today DESC,successful_replies_today DESC,a.created_at DESC
+        LEFT JOIN delivered_replies dr ON dr.telegram_id=a.telegram_id
+        GROUP BY a.telegram_id, a.user_id, a.role, tp.display_name, tp.username, a.created_at
+        ORDER BY replies_today DESC, replies_total DESC, a.created_at DESC
         LIMIT $1 OFFSET $2
         """,
         clean_size, clean_page * clean_size,
@@ -29789,15 +30223,10 @@ async def count_usage_eligible_users() -> int:
 async def get_total_user_replies_today() -> int:
     value = await pool().fetchval(
         """
-        SELECT COUNT(DISTINCT tweet_id) FROM (
-            SELECT tweet_id FROM delivered_replies
-            WHERE created_at >= (date_trunc('day', NOW() AT TIME ZONE 'UTC') AT TIME ZONE 'UTC')
-              AND created_at < ((date_trunc('day', NOW() AT TIME ZONE 'UTC') + INTERVAL '1 day') AT TIME ZONE 'UTC')
-            UNION
-            SELECT tweet_id FROM x_comment_generations
-            WHERE created_at >= (date_trunc('day', NOW() AT TIME ZONE 'UTC') AT TIME ZONE 'UTC')
-              AND created_at < ((date_trunc('day', NOW() AT TIME ZONE 'UTC') + INTERVAL '1 day') AT TIME ZONE 'UTC')
-        ) activity
+        SELECT COUNT(DISTINCT tweet_id)
+        FROM delivered_replies
+        WHERE created_at >= (date_trunc('day', NOW() AT TIME ZONE 'UTC') AT TIME ZONE 'UTC')
+          AND created_at < ((date_trunc('day', NOW() AT TIME ZONE 'UTC') + INTERVAL '1 day') AT TIME ZONE 'UTC')
         """
     )
     return int(value or 0)
