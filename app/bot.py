@@ -163,7 +163,7 @@ async def _typing_action(bot, chat_id: int):
 async def _notify_super_admin_new_order(
     bot, *, username: str | None, service: str, order_id: str,
     post_url: str, quantity: int, unit: str, credits: int, status: str = "Processing",
-    generation_credits: int = 0,
+    generation_credits: int | None = None,
 ) -> None:
     """Send a best-effort new-order alert to every configured Super Admin."""
     admin_ids = sorted(get_settings().super_admin_ids)
@@ -182,7 +182,7 @@ async def _notify_super_admin_new_order(
         + (f"<b>AI generation:</b> <code>{int(generation_credits):,} credits</code>\n"
            f"<b>Provider order:</b> <code>{int(credits):,} credits</code>\n"
            f"<b>Total credits:</b> <code>{int(generation_credits) + int(credits):,}</code>\n\n"
-           if int(generation_credits) > 0 else
+           if generation_credits is not None else
            f"<b>Credits Used:</b> <code>💳 {int(credits):,} credits</code>\n\n")
         + f"<b>Status:</b> <code>{html.escape(status)}</code>"
     )
@@ -2773,6 +2773,12 @@ async def super_admin_x_views_panel(call: CallbackQuery):
             "",
             f"{service_name} ordered: <b>{int(summary['quantity_ordered']):,}</b> • Credits spent: <b>{int(summary['credits_charged']):,}</b>",
             "",
+            *(
+                [f"With Noyra generated: <b>{int(summary.get('noyra_generated_comments', 0)):,}</b> comments",
+                 f"AI generation credits: <b>{int(summary.get('ai_generation_credits', 0)):,}</b> · Today: <b>{int(summary.get('noyra_generated_today', 0)):,}</b> comments / <b>{int(summary.get('ai_generation_credits_today', 0)):,}</b> credits",
+                 ""]
+                if service == "comments" else []
+            ),
             f"Completed: <b>{int(summary['completed']):,}</b> · Processing: <b>{int(summary['pending']):,}</b>",
             "",
             f"Failed/refunded: <b>{int(summary['failed_or_refunded']):,}</b>",
@@ -2786,6 +2792,8 @@ async def super_admin_x_views_panel(call: CallbackQuery):
             lines.append(
                 f"{index}. <b>{name}</b>{handle} · TG <code>{int(row['telegram_id'])}</code>\n"
                 f"Orders {int(row['orders']):,} · {int(row['quantity']):,} {quantity_label} · Credits {int(row['credits']):,}"
+                + (f"\nWith Noyra {int(row.get('noyra_generated_comments', 0)):,} · AI credits {int(row.get('ai_generation_credits', 0)):,}"
+                   if service == "comments" else "")
             )
             lines.append("")
         if not stats["buyers"]:
@@ -7283,7 +7291,7 @@ async def x_comment_confirm(call: CallbackQuery):
             + (f"<code>AI generation: {generation_credits:,} credits</code>\n"
                f"<code>Provider order: {credits:,} credits</code>\n"
                f"<code>Total credits: {generation_credits + credits:,}</code>\n"
-               if generation_credits else f"<code>Credits used: {credits:,}</code>\n")
+               if state.get("method") == "noyra" else f"<code>Credits used: {credits:,}</code>\n")
             + "<code>Status: Processing</code>"
         )
         await call.message.edit_text(body, parse_mode=ParseMode.HTML,
