@@ -1,21 +1,25 @@
 from __future__ import annotations
 
 import unittest
-from unittest.mock import AsyncMock
+from unittest.mock import AsyncMock, patch
 
 from app import x_comments
 from app.rss import RssClient
 
 
-class XCommentConfigurationTests(unittest.TestCase):
-    def test_service_ids_prices_and_limits(self):
+class XCommentConfigurationTests(unittest.IsolatedAsyncioTestCase):
+    @patch("app.secure_config.get_x_boost_rate", new_callable=AsyncMock)
+    async def test_service_ids_prices_and_limits(self, get_rate):
+        get_rate.side_effect = ["20", "25"]
         self.assertEqual(x_comments.service_id("random"), 6880)
         self.assertEqual(x_comments.service_id("custom"), 6881)
-        self.assertEqual(x_comments.unit_price("random"), 25)
-        self.assertEqual(x_comments.unit_price("custom"), 30)
+        self.assertEqual(await x_comments.unit_price("random"), 20)
+        self.assertEqual(await x_comments.unit_price("custom"), 25)
         self.assertEqual(x_comments.minimum("random"), 20)
         self.assertEqual(x_comments.minimum("custom"), 10)
         self.assertEqual(x_comments.COMMENTS_MAX, 1000)
+        self.assertEqual(get_rate.await_args_list[0].args, ("comments_random",))
+        self.assertEqual(get_rate.await_args_list[1].args, ("comments_custom",))
 
 
 class RssCustomCommentsPayloadTests(unittest.IsolatedAsyncioTestCase):
