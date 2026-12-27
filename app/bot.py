@@ -163,6 +163,7 @@ async def _typing_action(bot, chat_id: int):
 async def _notify_super_admin_new_order(
     bot, *, username: str | None, service: str, order_id: str,
     post_url: str, quantity: int, unit: str, credits: int, status: str = "Processing",
+    generation_credits: int | None = None,
 ) -> None:
     """Send a best-effort new-order alert to every configured Super Admin."""
     admin_ids = sorted(get_settings().super_admin_ids)
@@ -178,8 +179,12 @@ async def _notify_super_admin_new_order(
         f"<b>Order ID:</b> <code>{short_id}</code>\n\n"
         f"<b>Post:</b> <a href=\"{safe_url}\">Open 𝕏 post</a>\n"
         f"<b>Quantity:</b> <code>{int(quantity):,} {html.escape(unit)}</code>\n"
-        f"<b>Credits Used:</b> <code>💳 {int(credits):,} credits</code>\n\n"
-        f"<b>Status:</b> <code>{html.escape(status)}</code>"
+        + (f"<b>AI generation:</b> <code>{int(generation_credits):,} credits</code>\n"
+           f"<b>Provider order:</b> <code>{int(credits):,} credits</code>\n"
+           f"<b>Total credits:</b> <code>{int(generation_credits) + int(credits):,}</code>\n\n"
+           if generation_credits is not None else
+           f"<b>Credits Used:</b> <code>💳 {int(credits):,} credits</code>\n\n")
+        + f"<b>Status:</b> <code>{html.escape(status)}</code>"
     )
     for admin_id in admin_ids:
         try:
@@ -1720,7 +1725,7 @@ async def _user_dashboard_text(
     return (
         f"Welcome back, <code>{safe_name}</code>!{maintenance_banner}\n\n"
         + account_value
-        + f"<b>Today's activity:</b> <code>{today}</code> <code>replies generated</code>\n\n"
+        + f"<b>Today's activity:</b> <code>{today}</code> <code>replies/comments generated</code>\n\n"
         + "<code>Send 𝕏 post links, .txt files, or forward links to generate replies.</code>"
     )
 
@@ -2768,6 +2773,12 @@ async def super_admin_x_views_panel(call: CallbackQuery):
             "",
             f"{service_name} ordered: <b>{int(summary['quantity_ordered']):,}</b> • Credits spent: <b>{int(summary['credits_charged']):,}</b>",
             "",
+            *(
+                [f"With Noyra generated: <b>{int(summary.get('noyra_generated_comments', 0)):,}</b> comments",
+                 f"AI generation credits: <b>{int(summary.get('ai_generation_credits', 0)):,}</b> · Today: <b>{int(summary.get('noyra_generated_today', 0)):,}</b> comments / <b>{int(summary.get('ai_generation_credits_today', 0)):,}</b> credits",
+                 ""]
+                if service == "comments" else []
+            ),
             f"Completed: <b>{int(summary['completed']):,}</b> · Processing: <b>{int(summary['pending']):,}</b>",
             "",
             f"Failed/refunded: <b>{int(summary['failed_or_refunded']):,}</b>",
@@ -2781,6 +2792,8 @@ async def super_admin_x_views_panel(call: CallbackQuery):
             lines.append(
                 f"{index}. <b>{name}</b>{handle} · TG <code>{int(row['telegram_id'])}</code>\n"
                 f"Orders {int(row['orders']):,} · {int(row['quantity']):,} {quantity_label} · Credits {int(row['credits']):,}"
+                + (f"\nWith Noyra {int(row.get('noyra_generated_comments', 0)):,} · AI credits {int(row.get('ai_generation_credits', 0)):,}"
+                   if service == "comments" else "")
             )
             lines.append("")
         if not stats["buyers"]:
@@ -7204,6 +7217,21 @@ async def x_comment_confirm(call: CallbackQuery):
         _pending_x_comments.pop(telegram_id, None)
         await call.answer("Insufficient purchased credits. Please top up and try again.", show_alert=True)
         return
+    generation_credits = int(state.get("generation_credits") or 0) if state.get("method") == "noyra" else 0
+    if state.get("method") == "noyra" and state.get("generation_batch_id"):
+        try:
+            linked_count = await x_comments.attach_generation_batch(
+                batch_id=str(state["generation_batch_id"]), order_id=order_id,
+                generation_mode=str(state.get("generation_mode") or "balanced"),
+                generation_credits=generation_credits,
+            )
+            if linked_count != quantity:
+                logger.error(
+                    "[X_COMMENTS] Generation batch/order quantity mismatch order=%s expected=%s linked=%s",
+                    order_id, quantity, linked_count,
+                )
+        except Exception:
+            logger.exception("[X_COMMENTS] Could not attach generation analytics to order %s", order_id)
     _pending_x_comments.pop(telegram_id, None)
     await call.message.edit_text(
         "<code>Submitting your 𝕏 Comment order…</code>\n\n"
@@ -7227,6 +7255,7 @@ async def x_comment_confirm(call: CallbackQuery):
                 service=f"X {kind_label} Comments", order_id=order_id,
                 post_url=str(state["url"]), quantity=quantity, unit="comments",
                 credits=credits, status="Manual verification required",
+                generation_credits=generation_credits,
             )
             for admin_id in get_settings().super_admin_ids:
                 try:
@@ -7251,6 +7280,7 @@ async def x_comment_confirm(call: CallbackQuery):
             unit="comments",
             credits=credits,
             status="Processing",
+            generation_credits=generation_credits,
         )
         body = (
             f"<code>𝕏 {kind_label} Comment Order Submitted</code>\n\n"
@@ -7258,8 +7288,11 @@ async def x_comment_confirm(call: CallbackQuery):
             f"<code>Post:</code> <a href=\"{html.escape(str(state['url']), quote=True)}\">Open 𝕏 post</a>\n"
             f"<code>Order ID: {order_id[:8].upper()}</code>\n"
             f"<code>Quantity: {quantity:,} comments</code>\n"
-            f"<code>Credits used: {credits:,}</code>\n"
-            "<code>Status: Processing</code>"
+            + (f"<code>AI generation: {generation_credits:,} credits</code>\n"
+               f"<code>Provider order: {credits:,} credits</code>\n"
+               f"<code>Total credits: {generation_credits + credits:,}</code>\n"
+               if state.get("method") == "noyra" else f"<code>Credits used: {credits:,}</code>\n")
+            + "<code>Status: Processing</code>"
         )
         await call.message.edit_text(body, parse_mode=ParseMode.HTML,
             reply_markup=InlineKeyboardMarkup(inline_keyboard=[[
@@ -7277,6 +7310,7 @@ async def x_comment_confirm(call: CallbackQuery):
                 service=f"X {kind_label} Comments", order_id=order_id,
                 post_url=str(state["url"]), quantity=quantity, unit="comments",
                 credits=credits, status="Manual verification required",
+                generation_credits=generation_credits,
             )
             for admin_id in get_settings().super_admin_ids:
                 try:
@@ -7415,6 +7449,8 @@ async def _x_comment_capture_input(message: Message) -> bool:
 
                 semaphore = asyncio.Semaphore(1)
                 generated_replies: list[GeneratedReply] = []
+                generation_batch_id = str(state.get("generation_batch_id") or uuid.uuid4())
+                state["generation_batch_id"] = generation_batch_id
                 async with _generation_lock(telegram_id):
                     if payment_mode and not unlimited:
                         available = await repository.get_credit_balance(telegram_id)
@@ -7443,6 +7479,20 @@ async def _x_comment_capture_input(message: Message) -> bool:
                                 if _pending_x_comments.get(telegram_id) is not state:
                                     return True
                                 generated_replies.append(generated)
+                                try:
+                                    await x_comments.record_generation(
+                                        request_id=generated.request_id,
+                                        batch_id=generation_batch_id,
+                                        telegram_id=telegram_id,
+                                        tweet_id=resolved.tweet_id,
+                                        generation_mode=reply_mode,
+                                        credits=generation_credit_cost,
+                                    )
+                                except Exception:
+                                    logger.exception(
+                                        "[X_COMMENTS] Could not persist generated comment analytics "
+                                        "user=%s request=%s", telegram_id, generated.request_id,
+                                    )
                                 await edit(
                                     "<code>Noyra is creating your comments…</code>\n\n"
                                     f"<code>Progress: {len(generated_replies):,}/{quantity:,}</code>",
@@ -13675,7 +13725,7 @@ async def reply_admin_user_usage(call: CallbackQuery):
     today_total = await repository.get_total_user_replies_today()
     lines = [
         "<b>Accounts Usage Analytics</b>",
-        "<i>Per-account unique tweets delivered today · UTC</i>",
+        "<i>Unique tweets and replies/comments generated per account today · UTC</i>",
         "",
         f"<b>Total accounts:</b> {total_users:,}",
         f"<b>Unique tweets today:</b> {today_total:,}",

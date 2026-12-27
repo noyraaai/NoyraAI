@@ -79,11 +79,14 @@ class RefundNotificationRecoveryTests(unittest.IsolatedAsyncioTestCase):
         pool = FakePool(row={"status": "failed"}, fetchval="refunded")
         with patch.object(notifications.repository, "pool", return_value=pool), patch.object(
             notifications.repository, "refund_x_views_order", new=AsyncMock(return_value=False)
-        ) as refund:
+        ) as refund, patch.object(
+            notifications.repository, "reconcile_x_views_refund_wallet", new=AsyncMock(return_value=False)
+        ) as reconcile:
             result = await notifications.refund_state(ORDER_ID, reason="provider failed")
 
         self.assertEqual(result, "already_refunded")
         refund.assert_awaited_once_with(ORDER_ID, reason="provider failed")
+        reconcile.assert_awaited_once_with(ORDER_ID)
 
     async def test_pending_query_only_selects_recent_unnotified_terminal_orders(self):
         pool = FakePool(rows=[{"id": ORDER_ID, "status": "refunded"}])

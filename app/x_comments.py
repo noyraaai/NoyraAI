@@ -42,6 +42,33 @@ async def ensure_schema() -> None:
     """)
     await pool().execute("""ALTER TABLE x_comment_orders ADD COLUMN IF NOT EXISTS completed_notified_at TIMESTAMPTZ""")
     await pool().execute("""ALTER TABLE x_comment_orders ADD COLUMN IF NOT EXISTS failure_notified_at TIMESTAMPTZ""")
+    await pool().execute("""ALTER TABLE x_comment_orders ADD COLUMN IF NOT EXISTS generation_mode TEXT""")
+    await pool().execute("""ALTER TABLE x_comment_orders ADD COLUMN IF NOT EXISTS generation_quantity INTEGER NOT NULL DEFAULT 0""")
+    await pool().execute("""ALTER TABLE x_comment_orders ADD COLUMN IF NOT EXISTS generation_credits BIGINT NOT NULL DEFAULT 0""")
+    await pool().execute("""
+        CREATE TABLE IF NOT EXISTS x_comment_generations (
+            request_id TEXT PRIMARY KEY,
+            batch_id UUID NOT NULL,
+            telegram_id BIGINT NOT NULL REFERENCES user_accounts(telegram_id) ON DELETE CASCADE,
+            tweet_id TEXT NOT NULL,
+            generation_mode TEXT NOT NULL,
+            credits BIGINT NOT NULL DEFAULT 0 CHECK (credits >= 0),
+            order_id UUID REFERENCES x_comment_orders(id) ON DELETE SET NULL,
+            created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+        )
+    """)
+    await pool().execute("""
+        CREATE INDEX IF NOT EXISTS ix_x_comment_generations_user_created
+        ON x_comment_generations(telegram_id, created_at DESC)
+    """)
+    await pool().execute("""
+        CREATE INDEX IF NOT EXISTS ix_x_comment_generations_tweet_created
+        ON x_comment_generations(tweet_id, created_at DESC)
+    """)
+    await pool().execute("""
+        CREATE INDEX IF NOT EXISTS ix_x_comment_generations_order
+        ON x_comment_generations(order_id) WHERE order_id IS NOT NULL
+    """)
     await pool().execute("""
         CREATE INDEX IF NOT EXISTS ix_x_comment_orders_user_created
         ON x_comment_orders(telegram_id, created_at DESC)
@@ -64,6 +91,71 @@ async def unit_price(comment_type: str) -> int:
 
 def service_id(comment_type: str) -> int:
     return CUSTOM_SERVICE_ID if comment_type == "custom" else RANDOM_SERVICE_ID
+
+
+async def record_generation(*, request_id: str, batch_id: str, telegram_id: int,
+                             tweet_id: str, generation_mode: str, credits: int) -> None:
+    """Persist one successfully generated With Noyra comment, idempotently."""
+    await pool().execute(
+        """INSERT INTO x_comment_generations
+           (request_id,batch_id,telegram_id,tweet_id,generation_mode,credits)
+           VALUES($1,$2::uuid,$3,$4,$5,$6)
+           ON CONFLICT(request_id) DO NOTHING""",
+        str(request_id), str(batch_id), int(telegram_id), str(tweet_id),
+        str(generation_mode), max(0, int(credits)),
+    )
+
+
+async def attach_generation_batch(*, batch_id: str, order_id: str,
+                                  generation_mode: str, generation_credits: int) -> int:
+    """Attach previously counted generation events to the order that uses them."""
+    async with pool().acquire() as conn:
+        async with conn.transaction():
+            count = await conn.fetchval(
+                """SELECT COUNT(*) FROM x_comment_generations
+                   WHERE batch_id=$1::uuid AND telegram_id=(
+                       SELECT telegram_id FROM x_comment_orders WHERE id=$2::uuid
+                   )""",
+                str(batch_id), str(order_id),
+            )
+            await conn.execute(
+                """UPDATE x_comment_generations SET order_id=$2::uuid
+                   WHERE batch_id=$1::uuid AND order_id IS NULL""",
+                str(batch_id), str(order_id),
+            )
+            await conn.execute(
+                """UPDATE x_comment_orders
+                   SET generation_mode=$2,
+                       generation_quantity=$3,
+                       generation_credits=$4,
+                       updated_at=NOW()
+                   WHERE id=$1::uuid""",
+                str(order_id), str(generation_mode), int(count),
+                max(0, int(generation_credits)),
+            )
+            return int(count or 0)
+
+
+async def get_generation_analytics(telegram_id: int | None = None) -> dict:
+    """Return With Noyra generation totals for X Comments analytics."""
+    where = "WHERE created_at >= (date_trunc('day', NOW() AT TIME ZONE 'UTC') AT TIME ZONE 'UTC')" if telegram_id is None else "WHERE telegram_id=$1 AND created_at >= (date_trunc('day', NOW() AT TIME ZONE 'UTC') AT TIME ZONE 'UTC')"
+    args = () if telegram_id is None else (int(telegram_id),)
+    today = await pool().fetchrow(
+        f"""SELECT COUNT(*)::BIGINT AS quantity,
+                   COALESCE(SUM(credits),0)::BIGINT AS credits,
+                   COUNT(DISTINCT telegram_id)::BIGINT AS buyers
+            FROM x_comment_generations {where}""", *args
+    )
+    total_where = "" if telegram_id is None else "WHERE telegram_id=$1"
+    total = await pool().fetchrow(
+        f"""SELECT COUNT(*)::BIGINT AS quantity,
+                   COALESCE(SUM(credits),0)::BIGINT AS credits
+            FROM x_comment_generations {total_where}""", *args
+    )
+    return {
+        "today": {key: int(today[key] or 0) for key in ("quantity", "credits", "buyers")},
+        "total": {key: int(total[key] or 0) for key in ("quantity", "credits")},
+    }
 
 
 async def reserve_order(telegram_id: int, *, order_id: str, post_url: str,
@@ -225,8 +317,14 @@ async def _notify_super_admins(bot, order: dict, *, completed: bool) -> None:
         f"<b>Provider Order:</b> <code>{html.escape(str(order.get('provider_order_id') or 'Not available'))}</code>\n"
         f"<b>Post:</b> {post}\n"
         f"<b>Quantity:</b> <code>{int(order.get('quantity') or 0):,} comments</code>\n"
-        f"<b>Credits:</b> <code>{int(order.get('credits') or 0):,}</code>\n"
-        f"<b>Status:</b> <code>{event}</code>"
+        + (
+            f"<b>AI generation:</b> <code>{int(order.get('generation_credits') or 0):,} credits</code>\n"
+            f"<b>Provider order:</b> <code>{int(order.get('credits') or 0):,} credits</code>\n"
+            f"<b>Total credits:</b> <code>{int(order.get('generation_credits') or 0) + int(order.get('credits') or 0):,}</code>\n"
+            if str(order.get("generation_mode") or "").strip() else
+            f"<b>Credits:</b> <code>{int(order.get('credits') or 0):,}</code>\n"
+        )
+        + f"<b>Status:</b> <code>{event}</code>"
     )
     if reason and not completed:
         message += f"\n<b>Reason:</b> <code>{html.escape(reason[:400])}</code>"

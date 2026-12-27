@@ -737,6 +737,18 @@ async def get_x_boost_service_admin_analytics(service: str, limit: int = 5, offs
     failed = f"{effective_status} IN ('rejected','failed','refunded','cancelled','canceled')"
     processing = f"""{effective_status} IN ('submitting','pending','processing','checking','in_progress',
                                'in progress','partial','queued','awaiting')"""
+    generation_columns = (
+        """,
+                   (SELECT COUNT(*)::BIGINT FROM x_comment_generations) AS noyra_generated_comments,
+                   (SELECT COALESCE(SUM(credits),0)::BIGINT FROM x_comment_generations) AS ai_generation_credits,
+                   (SELECT COUNT(*)::BIGINT FROM x_comment_generations
+                    WHERE created_at >= (date_trunc('day', NOW() AT TIME ZONE 'UTC') AT TIME ZONE 'UTC')
+                      AND created_at < ((date_trunc('day', NOW() AT TIME ZONE 'UTC') + INTERVAL '1 day') AT TIME ZONE 'UTC')) AS noyra_generated_today,
+                   (SELECT COALESCE(SUM(credits),0)::BIGINT FROM x_comment_generations
+                    WHERE created_at >= (date_trunc('day', NOW() AT TIME ZONE 'UTC') AT TIME ZONE 'UTC')
+                      AND created_at < ((date_trunc('day', NOW() AT TIME ZONE 'UTC') + INTERVAL '1 day') AT TIME ZONE 'UTC')) AS ai_generation_credits_today"""
+        if str(service or "").strip().lower() == "comments" else ""
+    )
     summary = await pool().fetchrow(
         f"""SELECT COUNT(*) FILTER (WHERE {non_refunded}) AS orders,
                    COALESCE(SUM(quantity) FILTER (WHERE {non_refunded}),0) AS quantity_ordered,
@@ -745,17 +757,34 @@ async def get_x_boost_service_admin_analytics(service: str, limit: int = 5, offs
                    COUNT(*) FILTER (WHERE {failed}) AS failed_or_refunded,
                    COUNT(*) FILTER (WHERE {processing}) AS pending,
                    COUNT(DISTINCT telegram_id) FILTER (WHERE {non_refunded}) AS buyers
+                   {generation_columns}
             FROM {table}"""
+    )
+    generation_join = (
+        """LEFT JOIN LATERAL (
+               SELECT COUNT(*) AS generated_comments,COALESCE(SUM(credits),0) AS generation_credits
+               FROM x_comment_generations cg WHERE cg.telegram_id=o.telegram_id
+           ) g ON TRUE"""
+        if str(service or "").strip().lower() == "comments"
+        else """LEFT JOIN LATERAL (SELECT 0::BIGINT AS generated_comments,0::BIGINT AS generation_credits) g ON TRUE"""
+    )
+    buyer_order = (
+        "SUM(o.credits)+COALESCE(g.generation_credits,0)"
+        if str(service or "").strip().lower() == "comments"
+        else "SUM(o.credits)"
     )
     buyers = await pool().fetch(
         f"""SELECT o.telegram_id,COALESCE(tp.display_name,tp.username,'Unknown') AS display_name,
                    tp.username,COUNT(*) AS orders,COALESCE(SUM(o.quantity),0) AS quantity,
-                   COALESCE(SUM(o.credits),0) AS credits,MAX(o.created_at) AS last_order
+                   COALESCE(SUM(o.credits),0) AS credits,MAX(o.created_at) AS last_order,
+                   COALESCE(g.generated_comments,0)::BIGINT AS noyra_generated_comments,
+                   COALESCE(g.generation_credits,0)::BIGINT AS ai_generation_credits
             FROM {table} o
             LEFT JOIN telegram_profiles tp ON tp.telegram_id=o.telegram_id
+            {generation_join}
             WHERE {non_refunded.replace('status', 'o.status')}
-            GROUP BY o.telegram_id,tp.display_name,tp.username
-            ORDER BY SUM(o.credits) DESC,MAX(o.created_at) DESC
+            GROUP BY o.telegram_id,tp.display_name,tp.username,g.generated_comments,g.generation_credits
+            ORDER BY {buyer_order} DESC,MAX(o.created_at) DESC
             LIMIT $1 OFFSET $2""",
         max(1, min(int(limit), 50)), max(0, int(offset)),
     )
@@ -29209,76 +29238,19 @@ async def save_delivered(
 
 
 
-async def get_creator_daily_delivered_count(
-
-    telegram_id: int,
-
-) -> int:
-
-    """
-
-    Count replies successfully delivered to this creator during the current
-
-    UTC day. Failed attempts do not count because they never enter
-
-    delivered_replies.
-
-    """
-
+async def get_creator_daily_delivered_count(telegram_id: int) -> int:
+    """Count successfully generated replies, including With Noyra comments, today (UTC)."""
     value = await pool().fetchval(
-
         """
-
         SELECT COUNT(*)
-
         FROM delivered_replies
-
         WHERE telegram_id=$1
-
-          AND created_at >= date_trunc(
-
-              'day',
-
-              NOW()
-
-          )
-
-          AND created_at < (
-
-              date_trunc(
-
-                  'day',
-
-                  NOW()
-
-              )
-
-              + INTERVAL '1 day'
-
-          )
-
+          AND created_at >= (date_trunc('day', NOW() AT TIME ZONE 'UTC') AT TIME ZONE 'UTC')
+          AND created_at < ((date_trunc('day', NOW() AT TIME ZONE 'UTC') + INTERVAL '1 day') AT TIME ZONE 'UTC')
         """,
-
-        int(
-
-            telegram_id
-
-        ),
-
+        int(telegram_id),
     )
-
-
-
-    return int(
-
-        value
-
-        or 0
-
-    )
-
-
-
+    return int(value or 0)
 
 
 async def get_beta_daily_generation_limit() -> int:
