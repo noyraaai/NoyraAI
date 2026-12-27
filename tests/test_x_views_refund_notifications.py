@@ -16,11 +16,13 @@ class FakePool:
         self.rows = rows or []
         self.executed = []
         self.fetch_calls = []
+        self.fetchval_calls = []
 
     async def fetchrow(self, query, *args):
         return self.row
 
     async def fetchval(self, query, *args):
+        self.fetchval_calls.append((query, args))
         return self.fetchval_result
 
     async def fetch(self, query, *args):
@@ -96,7 +98,7 @@ class RefundNotificationRecoveryTests(unittest.IsolatedAsyncioTestCase):
             claimed = await notifications.claim(ORDER_ID)
 
         self.assertTrue(claimed)
-        query, _ = pool.fetch_calls[0] if pool.fetch_calls else (pool.executed[0][0], pool.executed[0][1])
+        query, _ = pool.fetchval_calls[0]
         self.assertIn("failure_notification_claimed_at", query)
         self.assertIn("RETURNING id", query)
 
