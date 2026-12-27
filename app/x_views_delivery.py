@@ -10,6 +10,7 @@ from aiogram.enums import ParseMode
 from aiogram.types import InlineKeyboardButton, InlineKeyboardMarkup, LinkPreviewOptions
 
 from . import repository
+from . import x_views_refund_notifications as refund_notifications
 from .owlet import OwletError, owlet_client
 from .rss import RssError, rss_client
 
@@ -253,62 +254,74 @@ def _is_pending_legacy_replacement(order: dict) -> bool:
 
 
 async def _notify_failed_order(bot, order: dict, *, reason: str) -> None:
-    """Refund a terminally failed or cancelled X Views order and notify its owner."""
+    """Refund a terminal X Views order once and reliably notify its owner."""
     order_id = str(order.get("id") or "")
     telegram_id = int(order.get("telegram_id") or 0)
     if not order_id or not telegram_id:
         return
-    try:
-        refunded = await repository.refund_x_views_order(order_id, reason=reason)
-    except Exception:
-        logger.exception("[X_VIEWS] Refund failed for terminal order %s", order_id[:8])
+    if not await refund_notifications.claim(order_id):
         return
 
-    quantity = int(order.get("quantity") or 0)
-    credits = int(order.get("credits") or 0)
-    reason_lower = str(reason or "").lower()
-    provider_response = order.get("provider_response") or {}
-    if isinstance(provider_response, str):
-        import json
-        try:
-            provider_response = json.loads(provider_response)
-        except (TypeError, ValueError):
+    try:
+        refund_result = await refund_notifications.refund_state(order_id, reason=reason)
+        refunded = refund_result in {"refunded", "already_refunded"}
+
+        quantity = int(order.get("quantity") or 0)
+        credits = int(order.get("credits") or 0)
+        reason_lower = str(reason or "").lower()
+        provider_response = order.get("provider_response") or {}
+        if isinstance(provider_response, str):
+            import json
+            try:
+                provider_response = json.loads(provider_response)
+            except (TypeError, ValueError):
+                provider_response = {}
+        if not isinstance(provider_response, dict):
             provider_response = {}
-    provider_status = str(provider_response.get("status") or "").strip().lower().replace(" ", "_")
-    is_cancelled = (
-        "cancelled" in reason_lower or "canceled" in reason_lower
-        or provider_status in {"cancelled", "canceled"}
-    )
-    display_status = "Canceled" if is_cancelled else "Failed"
-    refund_note = (
-        f"{credits:,} credits were refunded to your balance."
-        if refunded else "Your refund is being reviewed. Please contact support."
-    )
-    try:
-        await _edit_original_order_status(
-            bot, order, status=display_status, refund_note=refund_note,
+        provider_status = str(provider_response.get("status") or "").strip().lower().replace("-", "_")
+        order_status = str(order.get("status") or "").strip().lower()
+        delivery_type = str(order.get("delivery_type") or "").strip().lower()
+        has_provider_order = bool(str(order.get("provider_order_id") or "").strip())
+        is_cancelled = (
+            "cancelled" in reason_lower or "canceled" in reason_lower
+            or provider_status in {"cancelled", "canceled"}
+            or order_status in {"cancelled", "canceled"}
+            or (order_status == "refunded" and delivery_type == "slow" and not has_provider_order)
         )
-    except Exception:
-        logger.warning(
-            "[X_VIEWS] Could not edit original order message for %s",
-            order_id[:8], exc_info=True,
-        )
-    if refunded:
-        body = (
-            f"<code>X Views order {display_status.lower()}.</code>\n\n"
-            f"<code>Quantity: {quantity:,} views</code>\n"
-            f"<code>Cost: {credits:,} credits</code>\n\n"
-            f"<code>{credits:,} credits refunded to your balance.</code>"
-        )
-    else:
-        logger.warning("[X_VIEWS] Terminal order %s was not refunded; notifying customer for review", order_id[:8])
-        body = (
-            f"<code>X Views order {display_status.lower()}.</code>\n\n"
-            f"<code>Quantity: {quantity:,} views</code>\n"
-            f"<code>Cost: {credits:,} credits</code>\n\n"
-            "Your refund is being reviewed. Please contact support."
-        )
-    try:
+        if is_cancelled:
+            display_status = "Canceled"
+        elif refunded:
+            display_status = "Refunded"
+        else:
+            display_status = "Failed"
+
+        if refunded:
+            refund_note = f"{credits:,} credits were refunded to your balance."
+            body = (
+                f"<code>X Views order {display_status.lower()}.</code>\n\n"
+                f"<code>Quantity: {quantity:,} views</code>\n"
+                f"<code>Cost: {credits:,} credits</code>\n\n"
+                f"<code>{credits:,} credits refunded to your balance.</code>"
+            )
+        else:
+            refund_note = "Your refund is being reviewed. Please contact support."
+            body = (
+                f"<code>X Views order {display_status.lower()}.</code>\n\n"
+                f"<code>Quantity: {quantity:,} views</code>\n"
+                f"<code>Cost: {credits:,} credits</code>\n\n"
+                "Your refund is being reviewed. Please contact support."
+            )
+
+        try:
+            await _edit_original_order_status(
+                bot, order, status=display_status, refund_note=refund_note,
+            )
+        except Exception:
+            logger.warning(
+                "[X_VIEWS] Could not edit original order message for %s",
+                order_id[:8], exc_info=True,
+            )
+
         await bot.send_message(
             telegram_id, body, parse_mode=ParseMode.HTML,
             reply_markup=InlineKeyboardMarkup(inline_keyboard=[[
@@ -316,8 +329,13 @@ async def _notify_failed_order(bot, order: dict, *, reason: str) -> None:
                 InlineKeyboardButton(style="success", text="Buy 𝕏 Views", callback_data="xviews:open"),
             ]]),
         )
-    except Exception:
-        logger.exception("[X_VIEWS] Refund alert could not be sent for order %s", order_id[:8])
+        await refund_notifications.mark_sent(order_id)
+    except Exception as exc:
+        try:
+            await refund_notifications.schedule_retry(order_id, str(exc))
+        except Exception:
+            logger.exception("[X_VIEWS] Could not schedule refund alert retry for order %s", order_id[:8])
+        logger.exception("[X_VIEWS] Refund alert failed for order %s; retry scheduled", order_id[:8])
 
 
 async def _process_quick_order(bot, order: dict) -> None:
@@ -697,6 +715,23 @@ async def x_views_delivery_worker(bot, *, shard_count: int = 1, shard_index: int
                     raise
                 except Exception:
                     logger.exception("[X_VIEWS] Slow Drip scheduler failed for order %s", str(order.get("id"))[:8])
+
+            pending_refund_alerts = await refund_notifications.list_pending(
+                limit=300, shard_count=shard_count, shard_index=shard_index,
+            )
+            has_work = has_work or bool(pending_refund_alerts)
+            for order in pending_refund_alerts:
+                try:
+                    await _notify_failed_order(
+                        bot, order, reason="Recovering a pending X Views refund notification",
+                    )
+                except asyncio.CancelledError:
+                    raise
+                except Exception:
+                    logger.exception(
+                        "[X_VIEWS] Refund alert recovery failed for order %s",
+                        str(order.get("id"))[:8],
+                    )
 
             pending_completion = await repository.list_x_views_orders_pending_completion(limit=300, shard_count=shard_count, shard_index=shard_index)
             has_work = has_work or bool(pending_completion)
