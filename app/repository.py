@@ -676,6 +676,19 @@ async def get_x_views_admin_analytics(limit: int = 10, offset: int = 0) -> dict:
                    COUNT(DISTINCT telegram_id) FILTER (WHERE {non_refunded_filter}) AS buyers
             FROM x_views_orders"""
     )
+    generation_join = (
+        """LEFT JOIN LATERAL (
+               SELECT COUNT(*) AS generated_comments,COALESCE(SUM(credits),0) AS generation_credits
+               FROM x_comment_generations cg WHERE cg.telegram_id=o.telegram_id
+           ) g ON TRUE"""
+        if str(service or "").strip().lower() == "comments"
+        else """LEFT JOIN LATERAL (SELECT 0::BIGINT AS generated_comments,0::BIGINT AS generation_credits) g ON TRUE"""
+    )
+    buyer_order = (
+        "SUM(o.credits)+COALESCE(g.generation_credits,0)"
+        if str(service or "").strip().lower() == "comments"
+        else "SUM(o.credits)"
+    )
     buyers = await pool().fetch(
         f"""SELECT o.telegram_id,COALESCE(tp.display_name,tp.username,'Unknown') AS display_name,
                    tp.username,COUNT(*) AS orders,COALESCE(SUM(o.quantity),0) AS views,
@@ -767,13 +780,10 @@ async def get_x_boost_service_admin_analytics(service: str, limit: int = 5, offs
                    COALESCE(g.generation_credits,0)::BIGINT AS ai_generation_credits
             FROM {table} o
             LEFT JOIN telegram_profiles tp ON tp.telegram_id=o.telegram_id
-            LEFT JOIN LATERAL (
-                SELECT COUNT(*) AS generated_comments,COALESCE(SUM(credits),0) AS generation_credits
-                FROM x_comment_generations cg WHERE cg.telegram_id=o.telegram_id
-            ) g ON TRUE
+            {generation_join}
             WHERE {non_refunded.replace('status', 'o.status')}
             GROUP BY o.telegram_id,tp.display_name,tp.username,g.generated_comments,g.generation_credits
-            ORDER BY SUM(o.credits)+COALESCE(g.generation_credits,0) DESC,MAX(o.created_at) DESC
+            ORDER BY {buyer_order} DESC,MAX(o.created_at) DESC
             LIMIT $1 OFFSET $2""",
         max(1, min(int(limit), 50)), max(0, int(offset)),
     )
