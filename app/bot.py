@@ -2471,7 +2471,7 @@ async def super_admin_x_views_panel(call: CallbackQuery):
         try:
             if len(action_parts) == 2:
                 await call.message.edit_text(
-                    "<b>𝕏 Boost Orders</b>\\n\\nSelect a service:",
+                    "<b>𝕏 Boost Orders</b>\n\nSelect a service:",
                     parse_mode=ParseMode.HTML,
                     reply_markup=InlineKeyboardMarkup(inline_keyboard=[
                         [
@@ -2502,7 +2502,7 @@ async def super_admin_x_views_panel(call: CallbackQuery):
                 if len(action_parts) == 3:
                     service_title = service_labels[service][0]
                     await call.message.edit_text(
-                        f"<b>{html.escape(service_title)} Orders</b>\\n\\nSelect order status:",
+                        f"<b>{html.escape(service_title)} Orders</b>\n\nSelect order status:",
                         parse_mode=ParseMode.HTML,
                         reply_markup=InlineKeyboardMarkup(inline_keyboard=[
                             [
@@ -2586,8 +2586,8 @@ async def super_admin_x_views_panel(call: CallbackQuery):
             quantity = int(order.get("quantity") or 0)
             credits = int(order.get("credits") or 0)
             lines.append(
-                f"<b>{index}.</b> <code>{order_id}</code> · <code>{status_text}</code>\\n"
-                f"<code>{display_name}</code> • <code>{quantity:,} {html.escape(unit_name)}</code> · <code>💳 {credits:,} credits</code>\\n"
+                f"<b>{index}.</b> <code>{order_id}</code> · <code>{status_text}</code>\n"
+                f"<code>{display_name}</code> • <code>{quantity:,} {html.escape(unit_name)}</code> · <code>💳 {credits:,} credits</code>\n"
                 f"<code>{date_text}</code> · {post_link}"
             )
             lines.append("")
@@ -2600,7 +2600,7 @@ async def super_admin_x_views_panel(call: CallbackQuery):
             InlineKeyboardButton(style="primary", text="Next →", callback_data=f"{callback_prefix}:{order_filter}:{orders_page + 1}" if has_next else f"{callback_prefix}:{order_filter}:{orders_page}"),
         ]
         await call.message.edit_text(
-            "\\n".join(lines).rstrip(),
+            "\n".join(lines).rstrip(),
             parse_mode=ParseMode.HTML,
             reply_markup=InlineKeyboardMarkup(inline_keyboard=[
                 nav,
