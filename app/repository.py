@@ -737,6 +737,18 @@ async def get_x_boost_service_admin_analytics(service: str, limit: int = 5, offs
     failed = f"{effective_status} IN ('rejected','failed','refunded','cancelled','canceled')"
     processing = f"""{effective_status} IN ('submitting','pending','processing','checking','in_progress',
                                'in progress','partial','queued','awaiting')"""
+    generation_columns = (
+        """,
+                   (SELECT COUNT(*)::BIGINT FROM x_comment_generations) AS noyra_generated_comments,
+                   (SELECT COALESCE(SUM(credits),0)::BIGINT FROM x_comment_generations) AS ai_generation_credits,
+                   (SELECT COUNT(*)::BIGINT FROM x_comment_generations
+                    WHERE created_at >= (date_trunc('day', NOW() AT TIME ZONE 'UTC') AT TIME ZONE 'UTC')
+                      AND created_at < ((date_trunc('day', NOW() AT TIME ZONE 'UTC') + INTERVAL '1 day') AT TIME ZONE 'UTC')) AS noyra_generated_today,
+                   (SELECT COALESCE(SUM(credits),0)::BIGINT FROM x_comment_generations
+                    WHERE created_at >= (date_trunc('day', NOW() AT TIME ZONE 'UTC') AT TIME ZONE 'UTC')
+                      AND created_at < ((date_trunc('day', NOW() AT TIME ZONE 'UTC') + INTERVAL '1 day') AT TIME ZONE 'UTC')) AS ai_generation_credits_today"""
+        if str(service or "").strip().lower() == "comments" else ""
+    )
     summary = await pool().fetchrow(
         f"""SELECT COUNT(*) FILTER (WHERE {non_refunded}) AS orders,
                    COALESCE(SUM(quantity) FILTER (WHERE {non_refunded}),0) AS quantity_ordered,
@@ -745,6 +757,7 @@ async def get_x_boost_service_admin_analytics(service: str, limit: int = 5, offs
                    COUNT(*) FILTER (WHERE {failed}) AS failed_or_refunded,
                    COUNT(*) FILTER (WHERE {processing}) AS pending,
                    COUNT(DISTINCT telegram_id) FILTER (WHERE {non_refunded}) AS buyers
+                   {generation_columns}
             FROM {table}"""
     )
     generation_join = (
@@ -760,18 +773,6 @@ async def get_x_boost_service_admin_analytics(service: str, limit: int = 5, offs
         if str(service or "").strip().lower() == "comments"
         else "SUM(o.credits)"
     )
-    if str(service or "").strip().lower() == "comments":
-        generation = await pool().fetchrow(
-            """SELECT COUNT(*)::BIGINT AS noyra_generated_comments,
-                      COALESCE(SUM(credits),0)::BIGINT AS ai_generation_credits,
-                      COUNT(*) FILTER (WHERE created_at >= (date_trunc('day', NOW() AT TIME ZONE 'UTC') AT TIME ZONE 'UTC')
-                        AND created_at < ((date_trunc('day', NOW() AT TIME ZONE 'UTC') + INTERVAL '1 day') AT TIME ZONE 'UTC'))::BIGINT AS noyra_generated_today,
-                      COALESCE(SUM(credits) FILTER (WHERE created_at >= (date_trunc('day', NOW() AT TIME ZONE 'UTC') AT TIME ZONE 'UTC')
-                        AND created_at < ((date_trunc('day', NOW() AT TIME ZONE 'UTC') + INTERVAL '1 day') AT TIME ZONE 'UTC')),0)::BIGINT AS ai_generation_credits_today
-               FROM x_comment_generations"""
-        )
-        summary = dict(summary)
-        summary.update(dict(generation))
     buyers = await pool().fetch(
         f"""SELECT o.telegram_id,COALESCE(tp.display_name,tp.username,'Unknown') AS display_name,
                    tp.username,COUNT(*) AS orders,COALESCE(SUM(o.quantity),0) AS quantity,
