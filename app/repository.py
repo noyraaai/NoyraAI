@@ -747,18 +747,6 @@ async def get_x_boost_service_admin_analytics(service: str, limit: int = 5, offs
                    COUNT(DISTINCT telegram_id) FILTER (WHERE {non_refunded}) AS buyers
             FROM {table}"""
     )
-    if str(service or "").strip().lower() == "comments":
-        generation = await pool().fetchrow(
-            """SELECT COUNT(*)::BIGINT AS noyra_generated_comments,
-                      COALESCE(SUM(credits),0)::BIGINT AS ai_generation_credits,
-                      COUNT(*) FILTER (WHERE created_at >= (date_trunc('day', NOW() AT TIME ZONE 'UTC') AT TIME ZONE 'UTC')
-                        AND created_at < ((date_trunc('day', NOW() AT TIME ZONE 'UTC') + INTERVAL '1 day') AT TIME ZONE 'UTC'))::BIGINT AS noyra_generated_today,
-                      COALESCE(SUM(credits) FILTER (WHERE created_at >= (date_trunc('day', NOW() AT TIME ZONE 'UTC') AT TIME ZONE 'UTC')
-                        AND created_at < ((date_trunc('day', NOW() AT TIME ZONE 'UTC') + INTERVAL '1 day') AT TIME ZONE 'UTC')),0)::BIGINT AS ai_generation_credits_today
-               FROM x_comment_generations"""
-        )
-        summary = dict(summary)
-        summary.update(dict(generation))
     generation_join = (
         """LEFT JOIN LATERAL (
                SELECT COUNT(*) AS generated_comments,COALESCE(SUM(credits),0) AS generation_credits
@@ -772,6 +760,18 @@ async def get_x_boost_service_admin_analytics(service: str, limit: int = 5, offs
         if str(service or "").strip().lower() == "comments"
         else "SUM(o.credits)"
     )
+    if str(service or "").strip().lower() == "comments":
+        generation = await pool().fetchrow(
+            """SELECT COUNT(*)::BIGINT AS noyra_generated_comments,
+                      COALESCE(SUM(credits),0)::BIGINT AS ai_generation_credits,
+                      COUNT(*) FILTER (WHERE created_at >= (date_trunc('day', NOW() AT TIME ZONE 'UTC') AT TIME ZONE 'UTC')
+                        AND created_at < ((date_trunc('day', NOW() AT TIME ZONE 'UTC') + INTERVAL '1 day') AT TIME ZONE 'UTC'))::BIGINT AS noyra_generated_today,
+                      COALESCE(SUM(credits) FILTER (WHERE created_at >= (date_trunc('day', NOW() AT TIME ZONE 'UTC') AT TIME ZONE 'UTC')
+                        AND created_at < ((date_trunc('day', NOW() AT TIME ZONE 'UTC') + INTERVAL '1 day') AT TIME ZONE 'UTC')),0)::BIGINT AS ai_generation_credits_today
+               FROM x_comment_generations"""
+        )
+        summary = dict(summary)
+        summary.update(dict(generation))
     buyers = await pool().fetch(
         f"""SELECT o.telegram_id,COALESCE(tp.display_name,tp.username,'Unknown') AS display_name,
                    tp.username,COUNT(*) AS orders,COALESCE(SUM(o.quantity),0) AS quantity,
@@ -2299,19 +2299,76 @@ async def save_delivered(
 
 
 
-async def get_creator_daily_delivered_count(telegram_id: int) -> int:
-    """Count successfully generated replies, including With Noyra comments, today (UTC)."""
+async def get_creator_daily_delivered_count(
+
+    telegram_id: int,
+
+) -> int:
+
+    """
+
+    Count replies successfully delivered to this creator during the current
+
+    UTC day. Failed attempts do not count because they never enter
+
+    delivered_replies.
+
+    """
+
     value = await pool().fetchval(
+
         """
+
         SELECT COUNT(*)
+
         FROM delivered_replies
+
         WHERE telegram_id=$1
-          AND created_at >= (date_trunc('day', NOW() AT TIME ZONE 'UTC') AT TIME ZONE 'UTC')
-          AND created_at < ((date_trunc('day', NOW() AT TIME ZONE 'UTC') + INTERVAL '1 day') AT TIME ZONE 'UTC')
+
+          AND created_at >= date_trunc(
+
+              'day',
+
+              NOW()
+
+          )
+
+          AND created_at < (
+
+              date_trunc(
+
+                  'day',
+
+                  NOW()
+
+              )
+
+              + INTERVAL '1 day'
+
+          )
+
         """,
-        int(telegram_id),
+
+        int(
+
+            telegram_id
+
+        ),
+
     )
-    return int(value or 0)
+
+
+
+    return int(
+
+        value
+
+        or 0
+
+    )
+
+
+
 
 
 async def get_beta_daily_generation_limit() -> int:
@@ -7100,19 +7157,76 @@ async def save_delivered(
 
 
 
-async def get_creator_daily_delivered_count(telegram_id: int) -> int:
-    """Count successfully generated replies, including With Noyra comments, today (UTC)."""
+async def get_creator_daily_delivered_count(
+
+    telegram_id: int,
+
+) -> int:
+
+    """
+
+    Count replies successfully delivered to this creator during the current
+
+    UTC day. Failed attempts do not count because they never enter
+
+    delivered_replies.
+
+    """
+
     value = await pool().fetchval(
+
         """
+
         SELECT COUNT(*)
+
         FROM delivered_replies
+
         WHERE telegram_id=$1
-          AND created_at >= (date_trunc('day', NOW() AT TIME ZONE 'UTC') AT TIME ZONE 'UTC')
-          AND created_at < ((date_trunc('day', NOW() AT TIME ZONE 'UTC') + INTERVAL '1 day') AT TIME ZONE 'UTC')
+
+          AND created_at >= date_trunc(
+
+              'day',
+
+              NOW()
+
+          )
+
+          AND created_at < (
+
+              date_trunc(
+
+                  'day',
+
+                  NOW()
+
+              )
+
+              + INTERVAL '1 day'
+
+          )
+
         """,
-        int(telegram_id),
+
+        int(
+
+            telegram_id
+
+        ),
+
     )
-    return int(value or 0)
+
+
+
+    return int(
+
+        value
+
+        or 0
+
+    )
+
+
+
 
 
 async def get_beta_daily_generation_limit() -> int:
@@ -10723,19 +10837,76 @@ async def save_delivered(
 
 
 
-async def get_creator_daily_delivered_count(telegram_id: int) -> int:
-    """Count successfully generated replies, including With Noyra comments, today (UTC)."""
+async def get_creator_daily_delivered_count(
+
+    telegram_id: int,
+
+) -> int:
+
+    """
+
+    Count replies successfully delivered to this creator during the current
+
+    UTC day. Failed attempts do not count because they never enter
+
+    delivered_replies.
+
+    """
+
     value = await pool().fetchval(
+
         """
+
         SELECT COUNT(*)
+
         FROM delivered_replies
+
         WHERE telegram_id=$1
-          AND created_at >= (date_trunc('day', NOW() AT TIME ZONE 'UTC') AT TIME ZONE 'UTC')
-          AND created_at < ((date_trunc('day', NOW() AT TIME ZONE 'UTC') + INTERVAL '1 day') AT TIME ZONE 'UTC')
+
+          AND created_at >= date_trunc(
+
+              'day',
+
+              NOW()
+
+          )
+
+          AND created_at < (
+
+              date_trunc(
+
+                  'day',
+
+                  NOW()
+
+              )
+
+              + INTERVAL '1 day'
+
+          )
+
         """,
-        int(telegram_id),
+
+        int(
+
+            telegram_id
+
+        ),
+
     )
-    return int(value or 0)
+
+
+
+    return int(
+
+        value
+
+        or 0
+
+    )
+
+
+
 
 
 async def get_beta_daily_generation_limit() -> int:
@@ -14346,19 +14517,76 @@ async def save_delivered(
 
 
 
-async def get_creator_daily_delivered_count(telegram_id: int) -> int:
-    """Count successfully generated replies, including With Noyra comments, today (UTC)."""
+async def get_creator_daily_delivered_count(
+
+    telegram_id: int,
+
+) -> int:
+
+    """
+
+    Count replies successfully delivered to this creator during the current
+
+    UTC day. Failed attempts do not count because they never enter
+
+    delivered_replies.
+
+    """
+
     value = await pool().fetchval(
+
         """
+
         SELECT COUNT(*)
+
         FROM delivered_replies
+
         WHERE telegram_id=$1
-          AND created_at >= (date_trunc('day', NOW() AT TIME ZONE 'UTC') AT TIME ZONE 'UTC')
-          AND created_at < ((date_trunc('day', NOW() AT TIME ZONE 'UTC') + INTERVAL '1 day') AT TIME ZONE 'UTC')
+
+          AND created_at >= date_trunc(
+
+              'day',
+
+              NOW()
+
+          )
+
+          AND created_at < (
+
+              date_trunc(
+
+                  'day',
+
+                  NOW()
+
+              )
+
+              + INTERVAL '1 day'
+
+          )
+
         """,
-        int(telegram_id),
+
+        int(
+
+            telegram_id
+
+        ),
+
     )
-    return int(value or 0)
+
+
+
+    return int(
+
+        value
+
+        or 0
+
+    )
+
+
+
 
 
 async def get_beta_daily_generation_limit() -> int:
@@ -17969,19 +18197,76 @@ async def save_delivered(
 
 
 
-async def get_creator_daily_delivered_count(telegram_id: int) -> int:
-    """Count successfully generated replies, including With Noyra comments, today (UTC)."""
+async def get_creator_daily_delivered_count(
+
+    telegram_id: int,
+
+) -> int:
+
+    """
+
+    Count replies successfully delivered to this creator during the current
+
+    UTC day. Failed attempts do not count because they never enter
+
+    delivered_replies.
+
+    """
+
     value = await pool().fetchval(
+
         """
+
         SELECT COUNT(*)
+
         FROM delivered_replies
+
         WHERE telegram_id=$1
-          AND created_at >= (date_trunc('day', NOW() AT TIME ZONE 'UTC') AT TIME ZONE 'UTC')
-          AND created_at < ((date_trunc('day', NOW() AT TIME ZONE 'UTC') + INTERVAL '1 day') AT TIME ZONE 'UTC')
+
+          AND created_at >= date_trunc(
+
+              'day',
+
+              NOW()
+
+          )
+
+          AND created_at < (
+
+              date_trunc(
+
+                  'day',
+
+                  NOW()
+
+              )
+
+              + INTERVAL '1 day'
+
+          )
+
         """,
-        int(telegram_id),
+
+        int(
+
+            telegram_id
+
+        ),
+
     )
-    return int(value or 0)
+
+
+
+    return int(
+
+        value
+
+        or 0
+
+    )
+
+
+
 
 
 async def get_beta_daily_generation_limit() -> int:
@@ -21592,19 +21877,76 @@ async def save_delivered(
 
 
 
-async def get_creator_daily_delivered_count(telegram_id: int) -> int:
-    """Count successfully generated replies, including With Noyra comments, today (UTC)."""
+async def get_creator_daily_delivered_count(
+
+    telegram_id: int,
+
+) -> int:
+
+    """
+
+    Count replies successfully delivered to this creator during the current
+
+    UTC day. Failed attempts do not count because they never enter
+
+    delivered_replies.
+
+    """
+
     value = await pool().fetchval(
+
         """
+
         SELECT COUNT(*)
+
         FROM delivered_replies
+
         WHERE telegram_id=$1
-          AND created_at >= (date_trunc('day', NOW() AT TIME ZONE 'UTC') AT TIME ZONE 'UTC')
-          AND created_at < ((date_trunc('day', NOW() AT TIME ZONE 'UTC') + INTERVAL '1 day') AT TIME ZONE 'UTC')
+
+          AND created_at >= date_trunc(
+
+              'day',
+
+              NOW()
+
+          )
+
+          AND created_at < (
+
+              date_trunc(
+
+                  'day',
+
+                  NOW()
+
+              )
+
+              + INTERVAL '1 day'
+
+          )
+
         """,
-        int(telegram_id),
+
+        int(
+
+            telegram_id
+
+        ),
+
     )
-    return int(value or 0)
+
+
+
+    return int(
+
+        value
+
+        or 0
+
+    )
+
+
+
 
 
 async def get_beta_daily_generation_limit() -> int:
@@ -25215,19 +25557,76 @@ async def save_delivered(
 
 
 
-async def get_creator_daily_delivered_count(telegram_id: int) -> int:
-    """Count successfully generated replies, including With Noyra comments, today (UTC)."""
+async def get_creator_daily_delivered_count(
+
+    telegram_id: int,
+
+) -> int:
+
+    """
+
+    Count replies successfully delivered to this creator during the current
+
+    UTC day. Failed attempts do not count because they never enter
+
+    delivered_replies.
+
+    """
+
     value = await pool().fetchval(
+
         """
+
         SELECT COUNT(*)
+
         FROM delivered_replies
+
         WHERE telegram_id=$1
-          AND created_at >= (date_trunc('day', NOW() AT TIME ZONE 'UTC') AT TIME ZONE 'UTC')
-          AND created_at < ((date_trunc('day', NOW() AT TIME ZONE 'UTC') + INTERVAL '1 day') AT TIME ZONE 'UTC')
+
+          AND created_at >= date_trunc(
+
+              'day',
+
+              NOW()
+
+          )
+
+          AND created_at < (
+
+              date_trunc(
+
+                  'day',
+
+                  NOW()
+
+              )
+
+              + INTERVAL '1 day'
+
+          )
+
         """,
-        int(telegram_id),
+
+        int(
+
+            telegram_id
+
+        ),
+
     )
-    return int(value or 0)
+
+
+
+    return int(
+
+        value
+
+        or 0
+
+    )
+
+
+
 
 
 async def get_beta_daily_generation_limit() -> int:
