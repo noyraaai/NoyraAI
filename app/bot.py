@@ -2426,11 +2426,11 @@ async def super_admin_x_views_panel(call: CallbackQuery):
         settings = await repository.get_x_views_bonus_settings()
         await call.message.edit_text(
             "<b>𝕏 Boost Panel</b>\n\n"
-            f"Orders: <b>{int(summary['orders']):,}</b> · Buyers: <b>{int(summary['buyers']):,}</b>\n"
-            f"Views ordered: <b>{int(summary['views_ordered']):,}</b> · Credits spent: <b>{int(summary['credits_charged']):,}</b>\n"
-            f"Bonus credits currently available: <b>{int(stats['bonus']['remaining']):,}</b>\n\n"
-            f"Regift settings: <b>{settings['credits']:,} credits / {settings['days']} days</b>\n"
-            f"Bonus reminders: <b>{'ON' if settings['reminders'] else 'OFF'}</b>",
+            f"Orders: <b><code>{int(summary['orders']):,}</code></b> · Buyers: <b><code>{int(summary['buyers']):,}</code></b>\n"
+            f"Views ordered: <b><code>{int(summary['views_ordered']):,}</code></b> · Credits spent: <b><code>{int(summary['credits_charged']):,}</code></b>\n"
+            f"Bonus credits currently available: <b><code>{int(stats['bonus']['remaining']):,}</code></b>\n\n"
+            f"Regift settings: <b><code>{settings['credits']:,} credits / {settings['days']} days</code></b>\n"
+            f"Bonus reminders: <b><code>{'ON' if settings['reminders'] else 'OFF'}</code></b>",
             parse_mode=ParseMode.HTML,
             reply_markup=InlineKeyboardMarkup(inline_keyboard=[
                 [
@@ -2654,21 +2654,21 @@ async def super_admin_x_views_panel(call: CallbackQuery):
         lines = [
             "<b>X Views Analytics</b>",
             "",
-            f"Total orders: <b>{int(summary['orders']):,}</b> • Unique buyers: <b>{total_buyers:,}</b>",
+            f"Total orders: <b><code>{int(summary['orders']):,}</code></b> • Unique buyers: <b><code>{total_buyers:,}</code></b>",
             "",
-            f"Views ordered: <b>{int(summary['views_ordered']):,}</b> • Credits spent: <b>{int(summary['credits_charged']):,}</b>",
+            f"Views ordered: <b><code>{int(summary['views_ordered']):,}</code></b> • Credits spent: <b><code>{int(summary['credits_charged']):,}</code></b>",
             "",
-            f"Completed: <b>{int(summary['completed']):,}</b> · Processing: <b>{int(summary['pending']):,}</b>",
+            f"Completed: <b><code>{int(summary['completed']):,}</code></b> · Processing: <b><code>{int(summary['pending']):,}</code></b>",
             "",
-            f"Failed/refunded: <b>{int(summary['failed_or_refunded']):,}</b> • <b>Bonus campaigns</b>",
+            f"Failed/refunded: <b><code>{int(summary['failed_or_refunded']):,}</code></b> • <b>Bonus campaigns</b>",
             "",
-            f"Campaigns created: <b>{int(campaigns['campaigns']):,}</b> • Recipients awarded: <b>{int(campaigns['total_awarded_users']):,}</b>",
+            f"Campaigns created: <b><code>{int(campaigns['campaigns']):,}</code></b> • Recipients awarded: <b><code>{int(campaigns['total_awarded_users']):,}</code></b>",
             "",
-            f"Bonus credits awarded: <b>{int(bonus['awarded']):,}</b>",
-            f"Bonus credits spent on orders: <b>{int(bonus['spent']):,}</b>",
-            f"Unused active bonus: <b>{int(bonus['remaining']):,}</b>",
-            f"Bonus credits expired: <b>{int(bonus['expired']):,}</b>",
-            f"Users with active bonus: <b>{int(bonus['users_with_bonus'] or 0):,}</b>",
+            f"Bonus credits awarded: <b><code>{int(bonus['awarded']):,}</code></b>",
+            f"Bonus credits spent on orders: <b><code>{int(bonus['spent']):,}</code></b>",
+            f"Unused active bonus: <b><code>{int(bonus['remaining']):,}</code></b>",
+            f"Bonus credits expired: <b><code>{int(bonus['expired']):,}</code></b>",
+            f"Users with active bonus: <b><code>{int(bonus['users_with_bonus'] or 0):,}</code></b>",
             "",
             f"<b>Top X Views Buyers · Page {analytics_page + 1}/{total_pages}</b>",
             "",
@@ -2678,7 +2678,7 @@ async def super_admin_x_views_panel(call: CallbackQuery):
             handle = f" · @{html.escape(str(row['username']))}" if row.get("username") else ""
             lines.append(
                 f"{index}. <b>{name}</b>{handle} · TG <code>{int(row['telegram_id'])}</code>\n"
-                f"Orders {int(row['orders']):,} · Views {int(row['views']):,} · Credits {int(row['credits']):,}"
+                f"Orders <code>{int(row['orders']):,}</code> · Views <code>{int(row['views']):,}</code> · Credits <code>{int(row['credits']):,}</code>"
             )
             lines.append("")
 
@@ -2706,9 +2706,9 @@ async def super_admin_x_views_panel(call: CallbackQuery):
         settings = await repository.get_x_views_bonus_settings()
         await call.message.edit_text(
             "<b>X Views Bonus Settings</b>\n\n"
-            f"Regift amount: <b>{settings['credits']:,} credits per user</b>\n"
-            f"Expiry: <b>{settings['days']} days</b>\n"
-            f"Morning/night reminders: <b>{'ON' if settings['reminders'] else 'OFF'}</b>\n\n"
+            f"Regift amount: <b><code>{settings['credits']:,} credits per user</code></b>\n"
+            f"Expiry: <b><code>{settings['days']} days</code></b>\n"
+            f"Morning/night reminders: <b><code>{'ON' if settings['reminders'] else 'OFF'}</code></b>\n\n"
             "Changes apply to the next Regift Everyone campaign.",
             parse_mode=ParseMode.HTML,
             reply_markup=InlineKeyboardMarkup(inline_keyboard=[
@@ -2737,9 +2737,9 @@ async def super_admin_x_views_panel(call: CallbackQuery):
         settings["reminders"] = enabled
         await call.message.edit_text(
             "<b>X Views Bonus Settings</b>\n\n"
-            f"Regift amount: <b>{settings['credits']:,} credits per user</b>\n"
-            f"Expiry: <b>{settings['days']} days</b>\n"
-            f"Morning/night reminders: <b>{'ON' if settings['reminders'] else 'OFF'}</b>\n\n"
+            f"Regift amount: <b><code>{settings['credits']:,} credits per user</code></b>\n"
+            f"Expiry: <b><code>{settings['days']} days</code></b>\n"
+            f"Morning/night reminders: <b><code>{'ON' if settings['reminders'] else 'OFF'}</code></b>\n\n"
             "Changes apply to the next Regift Everyone campaign.",
             parse_mode=ParseMode.HTML,
             reply_markup=InlineKeyboardMarkup(inline_keyboard=[
@@ -2756,9 +2756,9 @@ async def super_admin_x_views_panel(call: CallbackQuery):
         recipients = await repository.count_x_views_bonus_recipients()
         await call.message.edit_text(
             "<b>Confirm X Views Bonus Regift</b>\n\n"
-            f"Recipients: <b>{recipients:,}</b> active accounts plus configured Super Admins\n"
-            f"Bonus: <b>{settings['credits']:,} credits each</b>\n"
-            f"Expiry: <b>{settings['days']} days from award</b>\n\n"
+            f"Recipients: <b><code>{recipients:,}</code></b> active accounts plus configured Super Admins\n"
+            f"Bonus: <b><code>{settings['credits']:,} credits each</code></b>\n"
+            f"Expiry: <b><code>{settings['days']} days from award</code></b>\n\n"
             "Each user receives a separate X Views-only grant. Existing bonus grants keep their own expiry.\n"
             "A notification with Buy 𝕏 Views and My Credits buttons will be sent.\n\n"
             "Confirm to award the campaign.",
@@ -2785,8 +2785,8 @@ async def super_admin_x_views_panel(call: CallbackQuery):
         await repository.set_bot_setting("x_views_admin_regift_pending_campaign", campaign_id)
         await call.message.edit_text(
             "<b>X Views Bonus Regift Created</b>\n\n"
-            f"Awarded <b>{result['credits']:,} credits</b> to <b>{result['recipients']:,} users</b>.\n"
-            f"Expiry: <b>{result['days']} days</b>.\n\n"
+            f"Awarded <b><code>{result['credits']:,} credits</code></b> to <b><code>{result['recipients']:,} users</code></b>.\n"
+            f"Expiry: <b><code>{result['days']} days</code></b>.\n\n"
             "Bonus notifications have been queued and will be retried automatically until delivered.",
             parse_mode=ParseMode.HTML,
             reply_markup=InlineKeyboardMarkup(inline_keyboard=[
@@ -2819,19 +2819,19 @@ async def super_admin_x_views_panel(call: CallbackQuery):
         lines = [
             f"<b>𝕏 {service_name} Analytics</b>",
             "",
-            f"Total orders: <b>{int(summary['orders']):,}</b> • Unique buyers: <b>{total_buyers:,}</b>",
+            f"Total orders: <b><code>{int(summary['orders']):,}</code></b> • Unique buyers: <b><code>{total_buyers:,}</code></b>",
             "",
-            f"{service_name} ordered: <b>{int(summary['quantity_ordered']):,}</b> • Credits spent: <b>{int(summary['credits_charged']):,}</b>",
+            f"{service_name} ordered: <b><code>{int(summary['quantity_ordered']):,}</code></b> • Credits spent: <b><code>{int(summary['credits_charged']):,}</code></b>",
             "",
             *(
-                [f"With Noyra generated: <b>{int(summary.get('noyra_generated_comments', 0)):,}</b> comments",
-                 f"AI generation credits: <b>{int(summary.get('ai_generation_credits', 0)):,}</b> · Today: <b>{int(summary.get('noyra_generated_today', 0)):,}</b> comments / <b>{int(summary.get('ai_generation_credits_today', 0)):,}</b> credits",
+                [f"With Noyra generated: <b><code>{int(summary.get('noyra_generated_comments', 0)):,}</code></b> comments",
+                 f"AI generation credits: <b><code>{int(summary.get('ai_generation_credits', 0)):,}</code></b> · Today: <b><code>{int(summary.get('noyra_generated_today', 0)):,}</code></b> comments / <b><code>{int(summary.get('ai_generation_credits_today', 0)):,}</code></b> credits",
                  ""]
                 if service == "comments" else []
             ),
-            f"Completed: <b>{int(summary['completed']):,}</b> · Processing: <b>{int(summary['pending']):,}</b>",
+            f"Completed: <b><code>{int(summary['completed']):,}</code></b> · Processing: <b><code>{int(summary['pending']):,}</code></b>",
             "",
-            f"Failed/refunded: <b>{int(summary['failed_or_refunded']):,}</b>",
+            f"Failed/refunded: <b><code>{int(summary['failed_or_refunded']):,}</code></b>",
             "",
             f"<b>Top 𝕏 {service_name} Buyers · Page {analytics_page + 1}/{total_pages}</b>",
             "",
@@ -2841,8 +2841,8 @@ async def super_admin_x_views_panel(call: CallbackQuery):
             handle = f" · @{html.escape(str(row['username']))}" if row.get("username") else ""
             lines.append(
                 f"{index}. <b>{name}</b>{handle} · TG <code>{int(row['telegram_id'])}</code>\n"
-                f"Orders {int(row['orders']):,} · {int(row['quantity']):,} {quantity_label} · Credits {int(row['credits']):,}"
-                + (f"\nWith Noyra {int(row.get('noyra_generated_comments', 0)):,} · AI credits {int(row.get('ai_generation_credits', 0)):,}"
+                f"Orders <code>{int(row['orders']):,}</code> · <code>{int(row['quantity']):,} {quantity_label}</code> · Credits <code>{int(row['credits']):,}</code>"
+                + (f"\nWith Noyra <code>{int(row.get('noyra_generated_comments', 0)):,}</code> · AI credits <code>{int(row.get('ai_generation_credits', 0)):,}</code>"
                    if service == "comments" else "")
             )
             lines.append("")
