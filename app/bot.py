@@ -2254,6 +2254,12 @@ async def _show_super_admin_credit_overview(target, offset: int) -> None:
 
 @router.callback_query(F.data.startswith("xviews_admin:"))
 async def super_admin_x_views_panel(call: CallbackQuery):
+    def copyable_page(value: str) -> str:
+        # Render the complete message as one copyable Telegram code entity.
+        value = re.sub(r'<a\s+href="([^"]+)"[^>]*>(.*?)</a>', lambda match: f"{match.group(2)} ({match.group(1)})", value)
+        plain_text = re.sub(r"<[^>]*>", "", value)
+        return f"<code>{html.escape(plain_text)}</code>"
+
     if await role_for(call.from_user.id) != "super_admin":
         await call.answer("Super Admin access is required.", show_alert=True)
         return
@@ -2425,12 +2431,14 @@ async def super_admin_x_views_panel(call: CallbackQuery):
         summary = stats["summary"]
         settings = await repository.get_x_views_bonus_settings()
         await call.message.edit_text(
-            "<b>𝕏 Boost Panel</b>\n\n"
-            f"Orders: <b><code>{int(summary['orders']):,}</code></b> · Buyers: <b><code>{int(summary['buyers']):,}</code></b>\n"
-            f"Views ordered: <b><code>{int(summary['views_ordered']):,}</code></b> · Credits spent: <b><code>{int(summary['credits_charged']):,}</code></b>\n"
-            f"Bonus credits currently available: <b><code>{int(stats['bonus']['remaining']):,}</code></b>\n\n"
-            f"Regift settings: <b><code>{settings['credits']:,} credits / {settings['days']} days</code></b>\n"
-            f"Bonus reminders: <b><code>{'ON' if settings['reminders'] else 'OFF'}</code></b>",
+            copyable_page(
+                "<b>𝕏 Boost Panel</b>\n\n"
+                f"Orders: <b><code>{int(summary['orders']):,}</code></b> · Buyers: <b><code>{int(summary['buyers']):,}</code></b>\n"
+                f"Views ordered: <b><code>{int(summary['views_ordered']):,}</code></b> · Credits spent: <b><code>{int(summary['credits_charged']):,}</code></b>\n"
+                f"Bonus credits currently available: <b><code>{int(stats['bonus']['remaining']):,}</code></b>\n\n"
+                f"Regift settings: <b><code>{settings['credits']:,} credits / {settings['days']} days</code></b>\n"
+                f"Bonus reminders: <b><code>{'ON' if settings['reminders'] else 'OFF'}</code></b>"
+            ),
             parse_mode=ParseMode.HTML,
             reply_markup=InlineKeyboardMarkup(inline_keyboard=[
                 [
@@ -2600,7 +2608,7 @@ async def super_admin_x_views_panel(call: CallbackQuery):
             InlineKeyboardButton(style="primary", text="Next →", callback_data=f"{callback_prefix}:{order_filter}:{orders_page + 1}" if has_next else f"{callback_prefix}:{order_filter}:{orders_page}"),
         ]
         await call.message.edit_text(
-            "\n".join(lines).rstrip(),
+            copyable_page("\n".join(lines).rstrip()),
             parse_mode=ParseMode.HTML,
             reply_markup=InlineKeyboardMarkup(inline_keyboard=[
                 nav,
@@ -2705,11 +2713,13 @@ async def super_admin_x_views_panel(call: CallbackQuery):
     if action == "settings":
         settings = await repository.get_x_views_bonus_settings()
         await call.message.edit_text(
-            "<b>X Views Bonus Settings</b>\n\n"
-            f"Regift amount: <b><code>{settings['credits']:,} credits per user</code></b>\n"
-            f"Expiry: <b><code>{settings['days']} days</code></b>\n"
-            f"Morning/night reminders: <b><code>{'ON' if settings['reminders'] else 'OFF'}</code></b>\n\n"
-            "Changes apply to the next Regift Everyone campaign.",
+            copyable_page(
+                "<b>X Views Bonus Settings</b>\n\n"
+                f"Regift amount: <b><code>{settings['credits']:,} credits per user</code></b>\n"
+                f"Expiry: <b><code>{settings['days']} days</code></b>\n"
+                f"Morning/night reminders: <b><code>{'ON' if settings['reminders'] else 'OFF'}</code></b>\n\n"
+                "Changes apply to the next Regift Everyone campaign."
+            ),
             parse_mode=ParseMode.HTML,
             reply_markup=InlineKeyboardMarkup(inline_keyboard=[
                 [InlineKeyboardButton(style="success",  text="Set Bonus Credits", callback_data="xviews_admin:set_credits")],
@@ -2755,13 +2765,15 @@ async def super_admin_x_views_panel(call: CallbackQuery):
         settings = await repository.get_x_views_bonus_settings()
         recipients = await repository.count_x_views_bonus_recipients()
         await call.message.edit_text(
-            "<b>Confirm X Views Bonus Regift</b>\n\n"
-            f"Recipients: <b><code>{recipients:,}</code></b> active accounts plus configured Super Admins\n"
-            f"Bonus: <b><code>{settings['credits']:,} credits each</code></b>\n"
-            f"Expiry: <b><code>{settings['days']} days from award</code></b>\n\n"
-            "Each user receives a separate X Views-only grant. Existing bonus grants keep their own expiry.\n"
-            "A notification with Buy 𝕏 Views and My Credits buttons will be sent.\n\n"
-            "Confirm to award the campaign.",
+            copyable_page(
+                "<b>Confirm X Views Bonus Regift</b>\n\n"
+                f"Recipients: <b><code>{recipients:,}</code></b> active accounts plus configured Super Admins\n"
+                f"Bonus: <b><code>{settings['credits']:,} credits each</code></b>\n"
+                f"Expiry: <b><code>{settings['days']} days from award</code></b>\n\n"
+                "Each user receives a separate X Views-only grant. Existing bonus grants keep their own expiry.\n"
+                "A notification with Buy 𝕏 Views and My Credits buttons will be sent.\n\n"
+                "Confirm to award the campaign."
+            ),
             parse_mode=ParseMode.HTML,
             reply_markup=InlineKeyboardMarkup(inline_keyboard=[
                 [InlineKeyboardButton(style="success",  text="Confirm & Regift Everyone", callback_data="xviews_admin:regift_confirm")],
@@ -2784,10 +2796,12 @@ async def super_admin_x_views_panel(call: CallbackQuery):
         # every recipient even if this handler or Railway process exits.
         await repository.set_bot_setting("x_views_admin_regift_pending_campaign", campaign_id)
         await call.message.edit_text(
-            "<b>X Views Bonus Regift Created</b>\n\n"
-            f"Awarded <b><code>{result['credits']:,} credits</code></b> to <b><code>{result['recipients']:,} users</code></b>.\n"
-            f"Expiry: <b><code>{result['days']} days</code></b>.\n\n"
-            "Bonus notifications have been queued and will be retried automatically until delivered.",
+            copyable_page(
+                "<b>X Views Bonus Regift Created</b>\n\n"
+                f"Awarded <b><code>{result['credits']:,} credits</code></b> to <b><code>{result['recipients']:,} users</code></b>.\n"
+                f"Expiry: <b><code>{result['days']} days</code></b>.\n\n"
+                "Bonus notifications have been queued and will be retried automatically until delivered."
+            ),
             parse_mode=ParseMode.HTML,
             reply_markup=InlineKeyboardMarkup(inline_keyboard=[
                 [InlineKeyboardButton(style="success",  text="Views Analytics", callback_data="xviews_admin:analytics")],
