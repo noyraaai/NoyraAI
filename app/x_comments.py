@@ -317,8 +317,14 @@ async def _notify_super_admins(bot, order: dict, *, completed: bool) -> None:
         f"<b>Provider Order:</b> <code>{html.escape(str(order.get('provider_order_id') or 'Not available'))}</code>\n"
         f"<b>Post:</b> {post}\n"
         f"<b>Quantity:</b> <code>{int(order.get('quantity') or 0):,} comments</code>\n"
-        f"<b>Credits:</b> <code>{int(order.get('credits') or 0):,}</code>\n"
-        f"<b>Status:</b> <code>{event}</code>"
+        + (
+            f"<b>AI generation:</b> <code>{int(order.get('generation_credits') or 0):,} credits</code>\n"
+            f"<b>Provider order:</b> <code>{int(order.get('credits') or 0):,} credits</code>\n"
+            f"<b>Total credits:</b> <code>{int(order.get('generation_credits') or 0) + int(order.get('credits') or 0):,}</code>\n"
+            if str(order.get("generation_mode") or "").strip() else
+            f"<b>Credits:</b> <code>{int(order.get('credits') or 0):,}</code>\n"
+        )
+        + f"<b>Status:</b> <code>{event}</code>"
     )
     if reason and not completed:
         message += f"\n<b>Reason:</b> <code>{html.escape(reason[:400])}</code>"
