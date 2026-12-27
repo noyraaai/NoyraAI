@@ -2737,9 +2737,9 @@ async def super_admin_x_views_panel(call: CallbackQuery):
         settings["reminders"] = enabled
         await call.message.edit_text(
             "<b>X Views Bonus Settings</b>\n\n"
-            f"Regift amount: <b>{settings['credits']:,} credits per user</b>\n"
-            f"Expiry: <b>{settings['days']} days</b>\n"
-            f"Morning/night reminders: <b>{'ON' if settings['reminders'] else 'OFF'}</b>\n\n"
+            f"Regift amount: <b><code>{settings['credits']:,} credits per user</code></b>\n"
+            f"Expiry: <b><code>{settings['days']} days</code></b>\n"
+            f"Morning/night reminders: <b><code>{'ON' if settings['reminders'] else 'OFF'}</code></b>\n\n"
             "Changes apply to the next Regift Everyone campaign.",
             parse_mode=ParseMode.HTML,
             reply_markup=InlineKeyboardMarkup(inline_keyboard=[
