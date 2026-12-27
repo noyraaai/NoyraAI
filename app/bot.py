@@ -2454,107 +2454,157 @@ async def super_admin_x_views_panel(call: CallbackQuery):
         )
         await call.answer()
         return
-    if action == "orders" and len(action_parts) == 2:
-        await call.message.edit_text(
-            "<b>𝕏 Views Orders</b>\n\nSelect order status:",
-            parse_mode=ParseMode.HTML,
-            reply_markup=InlineKeyboardMarkup(inline_keyboard=[
-                [
-                    InlineKeyboardButton(style="success",  text="Processing", callback_data="xviews_admin:orders:processing:0"),
-                    InlineKeyboardButton(style="success",  text="Completed", callback_data="xviews_admin:orders:completed:0"),
-                ],
-                [InlineKeyboardButton(style="success",  text="← Analytics", callback_data="xviews_admin:open")],
-            ]),
-        )
-        await call.answer()
-        return
-    if action == "orders" and len(action_parts) >= 3:
-        order_filter = action_parts[2].strip().lower()
-        try:
-            orders_page = max(0, int(action_parts[3])) if len(action_parts) > 3 else 0
-        except (TypeError, ValueError):
-            orders_page = 0
-        if order_filter not in {"processing", "completed"}:
-            await call.answer("Unknown order category.", show_alert=True)
-            return
-        await call.answer()
+    if action == "orders":
+        # Total Orders opens a service picker; each service then gets the same
+        # Processing / Completed flow. Keep the legacy Views callback format
+        # working for existing inline messages and cancellation confirmations.
+        service_labels = {
+            "views": ("𝕏 Views", "views", "x_views_orders"),
+            "likes": ("𝕏 Likes", "likes", "x_likes_orders"),
+            "repost": ("𝕏 Repost", "reposts", "x_repost_orders"),
+            "comment": ("𝕏 Comment", "comments", "x_comment_orders"),
+            "bookmarks": ("𝕏 Bookmarks", "bookmarks", "x_bookmarks_orders"),
+        }
         page_size = 5
-        orders = await repository.list_x_views_admin_orders(
-            order_filter=order_filter, limit=page_size + 1, offset=orders_page * page_size
-        )
+        service = ""
+        order_filter = ""
+        try:
+            if len(action_parts) == 2:
+                await call.message.edit_text(
+                    "<b>𝕏 Boost Orders</b>\\n\\nSelect a service:",
+                    parse_mode=ParseMode.HTML,
+                    reply_markup=InlineKeyboardMarkup(inline_keyboard=[
+                        [
+                            InlineKeyboardButton(style="success", text="Views", callback_data="xviews_admin:orders:views"),
+                            InlineKeyboardButton(style="success", text="Likes", callback_data="xviews_admin:orders:likes"),
+                        ],
+                        [
+                            InlineKeyboardButton(style="success", text="Repost", callback_data="xviews_admin:orders:repost"),
+                            InlineKeyboardButton(style="success", text="Comment", callback_data="xviews_admin:orders:comment"),
+                        ],
+                        [InlineKeyboardButton(style="success", text="Bookmarks", callback_data="xviews_admin:orders:bookmarks")],
+                        [InlineKeyboardButton(style="success", text="← 𝕏 Boost Panel", callback_data="xviews_admin:open")],
+                    ]),
+                )
+                await call.answer()
+                return
+
+            # Legacy Views callbacks: xviews_admin:orders:processing:0
+            if action_parts[2] in {"processing", "completed"}:
+                service = "views"
+                order_filter = action_parts[2].strip().lower()
+                orders_page = max(0, int(action_parts[3])) if len(action_parts) > 3 else 0
+            else:
+                service = action_parts[2].strip().lower()
+                if service not in service_labels:
+                    await call.answer("Unknown order service.", show_alert=True)
+                    return
+                if len(action_parts) == 3:
+                    service_title = service_labels[service][0]
+                    await call.message.edit_text(
+                        f"<b>{html.escape(service_title)} Orders</b>\\n\\nSelect order status:",
+                        parse_mode=ParseMode.HTML,
+                        reply_markup=InlineKeyboardMarkup(inline_keyboard=[
+                            [
+                                InlineKeyboardButton(style="success", text="Processing", callback_data=f"xviews_admin:orders:{service}:processing:0"),
+                                InlineKeyboardButton(style="success", text="Completed", callback_data=f"xviews_admin:orders:{service}:completed:0"),
+                            ],
+                            [InlineKeyboardButton(style="success", text="← All Services", callback_data="xviews_admin:orders")],
+                        ]),
+                    )
+                    await call.answer()
+                    return
+                order_filter = action_parts[3].strip().lower()
+                orders_page = max(0, int(action_parts[4])) if len(action_parts) > 4 else 0
+
+            if service not in service_labels or order_filter not in {"processing", "completed"}:
+                await call.answer("Unknown order category.", show_alert=True)
+                return
+        except (TypeError, ValueError):
+            await call.answer("Invalid order page.", show_alert=True)
+            return
+
+        await call.answer()
+        service_title, unit_name, table_name = service_labels[service]
+        if service == "views":
+            orders = await repository.list_x_views_admin_orders(
+                order_filter=order_filter, limit=page_size + 1, offset=orders_page * page_size
+            )
+        else:
+            completed_statuses = [
+                "completed", "complete", "success", "successful", "finished",
+                "refunded", "cancelled", "canceled", "failed", "rejected",
+            ]
+            processing_statuses = [
+                "submitting", "pending", "processing", "checking",
+                "in_progress", "in progress", "partial", "queued", "awaiting",
+            ]
+            statuses = completed_statuses if order_filter == "completed" else processing_statuses
+            orders = await pool().fetch(
+                f"""SELECT o.id,o.telegram_id,o.post_url,o.quantity,o.credits,o.status,o.created_at,
+                           COALESCE(tp.display_name,tp.username,'Unknown') AS display_name,
+                           tp.username
+                    FROM {table_name} o
+                    LEFT JOIN telegram_profiles tp ON tp.telegram_id=o.telegram_id
+                    WHERE lower(COALESCE(o.status,'')) = ANY($1::text[])
+                    ORDER BY o.created_at DESC,o.id DESC
+                    LIMIT $2 OFFSET $3""",
+                statuses, page_size + 1, orders_page * page_size,
+            )
+            orders = [dict(row) for row in orders]
+
         has_next = len(orders) > page_size
         orders = orders[:page_size]
         heading = "Completed" if order_filter == "completed" else "Processing"
-        lines = [f"<b>{heading} · Page {orders_page + 1}</b>", ""]
-        order_action_rows = []
+        lines = [f"<b>{html.escape(service_title)} {heading} Orders · Page {orders_page + 1}</b>", ""]
         for index, order in enumerate(orders, orders_page * page_size + 1):
             display_name = html.escape(str(order.get("display_name") or "Unknown"))
-            telegram_id = int(order.get("telegram_id") or 0)
-            customer_name = display_name
-            raw_status = str(order.get("status") or "unknown")
-            delivery_type = str(order.get("delivery_type") or "quick").lower()
-            delivery_state = order.get("delivery_state") or {}
-            if isinstance(delivery_state, str):
-                try:
-                    delivery_state = json.loads(delivery_state)
-                except (TypeError, ValueError):
-                    delivery_state = {}
-            remaining_views = delivery_state.get("remaining_views")
-            if remaining_views is None and delivery_type == "slow":
-                try:
-                    remaining_views = max(
-                        0,
-                        int(order.get("quantity") or 0)
-                        - int(delivery_state.get("completed_views") or 0),
-                    )
-                except (TypeError, ValueError):
-                    remaining_views = 0
-            if (
-                delivery_type == "slow"
-                and int(remaining_views or 0) > 0
-                and raw_status not in {"cancelled", "canceled", "refunded"}
-            ):
-                raw_status = "processing"
+            raw_status = str(order.get("status") or "unknown").lower()
+            if service == "views":
+                delivery_type = str(order.get("delivery_type") or "quick").lower()
+                delivery_state = order.get("delivery_state") or {}
+                if isinstance(delivery_state, str):
+                    try:
+                        delivery_state = json.loads(delivery_state)
+                    except (TypeError, ValueError):
+                        delivery_state = {}
+                remaining_views = delivery_state.get("remaining_views")
+                if remaining_views is None and delivery_type == "slow":
+                    try:
+                        remaining_views = max(0, int(order.get("quantity") or 0) - int(delivery_state.get("completed_views") or 0))
+                    except (TypeError, ValueError):
+                        remaining_views = 0
+                if delivery_type == "slow" and int(remaining_views or 0) > 0 and raw_status not in {"cancelled", "canceled", "refunded"}:
+                    raw_status = "processing"
             status_text = html.escape(raw_status.replace("_", " ").title())
             created_at = order.get("created_at")
             date_value = (created_at + timedelta(hours=1)).strftime("%d %b · %I:%M %p").replace(" · 0", " · ", 1) if hasattr(created_at, "strftime") else str(created_at or "—")
             date_text = html.escape(date_value)
-            post_url = html.escape(str(order.get("post_url") or ""), quote=True)
-            order_id = html.escape(str(order.get("id") or "")[:8])
+            post_url_raw = str(order.get("post_url") or "").strip()
+            post_link = f'<a href="{html.escape(post_url_raw, quote=True)}">Open Tweet</a>' if post_url_raw.startswith(("https://x.com/", "https://twitter.com/")) else "Post link unavailable"
+            order_id = html.escape(str(order.get("id") or "")[:8].upper())
             quantity = int(order.get("quantity") or 0)
             credits = int(order.get("credits") or 0)
             lines.append(
-                f"<b>{index}.</b> <code>{order_id}</code> · <code>{status_text}</code>\n"
-                f"<code>{customer_name}</code> • <code>{quantity:,}</code> views · <code>💳 {credits:,}</code> <code>credits</code>\n"
-                f"<code>{date_text}</code> · <a href=\"{post_url}\">Open Tweet</a>"
+                f"<b>{index}.</b> <code>{order_id}</code> · <code>{status_text}</code>\\n"
+                f"<code>{display_name}</code> • <code>{quantity:,} {html.escape(unit_name)}</code> · <code>💳 {credits:,} credits</code>\\n"
+                f"<code>{date_text}</code> · {post_link}"
             )
             lines.append("")
-            if (
-                order_filter == "processing"
-                and str(order.get("provider") or "").lower() == "owlet"
-                and str(order.get("provider_order_id") or "").isdigit()
-                and raw_status not in {"cancelled", "canceled", "refunded", "failed", "rejected"}
-            ):
-                order_action_rows.append([
-                    InlineKeyboardButton(
-                        style="danger",
-                        text=f"Cancel {str(order.get('id') or '')[:8].upper()}",
-                        callback_data=f"xviews_admin:cancel_confirm:{str(order.get('id') or '')}",
-                    )
-                ])
         if not orders:
             lines.append("No orders in this section yet.")
+
+        callback_prefix = f"xviews_admin:orders:{service}"
         nav = [
-            InlineKeyboardButton(style="primary",  text="← Prev", callback_data=f"xviews_admin:orders:{order_filter}:{max(0, orders_page - 1)}") if orders_page > 0 else InlineKeyboardButton(style="primary",  text="← Prev", callback_data=f"xviews_admin:orders:{order_filter}:0"),
-            InlineKeyboardButton(style="primary",  text="Next →", callback_data=f"xviews_admin:orders:{order_filter}:{orders_page + 1}") if has_next else InlineKeyboardButton(style="primary",  text="Next →", callback_data=f"xviews_admin:orders:{order_filter}:{orders_page}"),
+            InlineKeyboardButton(style="primary", text="← Prev", callback_data=f"{callback_prefix}:{order_filter}:{max(0, orders_page - 1)}"),
+            InlineKeyboardButton(style="primary", text="Next →", callback_data=f"{callback_prefix}:{order_filter}:{orders_page + 1}" if has_next else f"{callback_prefix}:{order_filter}:{orders_page}"),
         ]
         await call.message.edit_text(
-            "\n".join(lines).rstrip(),
+            "\\n".join(lines).rstrip(),
             parse_mode=ParseMode.HTML,
             reply_markup=InlineKeyboardMarkup(inline_keyboard=[
-                *order_action_rows,
                 nav,
-                [InlineKeyboardButton(style="success",  text="← Order Status", callback_data="xviews_admin:orders")],
+                [InlineKeyboardButton(style="success", text="← Order Status", callback_data=f"xviews_admin:orders:{service}")],
             ]),
             disable_web_page_preview=True,
         )
