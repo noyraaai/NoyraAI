@@ -3303,7 +3303,7 @@ async def get_user_daily_usage(*, page: int = 0, page_size: int = 15) -> list[di
                    WHERE dr.created_at >= (date_trunc('day', NOW() AT TIME ZONE 'UTC') AT TIME ZONE 'UTC')
                      AND dr.created_at < ((date_trunc('day', NOW() AT TIME ZONE 'UTC') + INTERVAL '1 day') AT TIME ZONE 'UTC')
                )::BIGINT AS replies_today,
-               COUNT(*) FILTER (
+               COUNT(dr.id) FILTER (
                    WHERE dr.created_at >= (date_trunc('day', NOW() AT TIME ZONE 'UTC') AT TIME ZONE 'UTC')
                      AND dr.created_at < ((date_trunc('day', NOW() AT TIME ZONE 'UTC') + INTERVAL '1 day') AT TIME ZONE 'UTC')
                )::BIGINT AS successful_replies_today,
