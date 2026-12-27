@@ -2255,10 +2255,22 @@ async def _show_super_admin_credit_overview(target, offset: int) -> None:
 @router.callback_query(F.data.startswith("xviews_admin:"))
 async def super_admin_x_views_panel(call: CallbackQuery):
     def copyable_page(value: str) -> str:
-        # Render the complete message as one copyable Telegram code entity.
-        value = re.sub(r'<a\s+href="([^"]+)"[^>]*>(.*?)</a>', lambda match: f"{match.group(2)} ({match.group(1)})", value)
+        # Keep page text copyable while leaving post links as real Telegram links.
+        links = []
+
+        def preserve_link(match: re.Match) -> str:
+            links.append(match.group(0))
+            return f"__XBOOST_LINK_{len(links) - 1}__"
+
+        value = re.sub(r'<a\s+href="[^"]+"[^>]*>.*?</a>', preserve_link, value, flags=re.DOTALL)
         plain_text = re.sub(r"<[^>]*>", "", value)
-        return f"<code>{html.escape(plain_text)}</code>"
+        rendered = f"<code>{html.escape(plain_text)}</code>"
+        for index, link in enumerate(links):
+            rendered = rendered.replace(
+                f"__XBOOST_LINK_{index}__",
+                f"</code>{link}<code>",
+            )
+        return rendered
 
     if await role_for(call.from_user.id) != "super_admin":
         await call.answer("Super Admin access is required.", show_alert=True)
