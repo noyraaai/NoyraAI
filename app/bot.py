@@ -7310,6 +7310,7 @@ async def x_comment_confirm(call: CallbackQuery):
                 service=f"X {kind_label} Comments", order_id=order_id,
                 post_url=str(state["url"]), quantity=quantity, unit="comments",
                 credits=credits, status="Manual verification required",
+                generation_credits=generation_credits,
             )
             for admin_id in get_settings().super_admin_ids:
                 try:
