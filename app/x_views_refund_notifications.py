@@ -16,8 +16,16 @@ async def refund_state(order_id: str, *, reason: str) -> str:
     )
     if not row:
         return "missing"
-    if str(row["status"]).lower() == "refunded":
+    current_status = str(row["status"]).lower()
+    if current_status == "refunded":
         return "already_refunded"
+    if current_status == "canceled":
+        # Normalize the alternate spelling accepted by the delivery worker;
+        # the transactional refund routine uses the canonical DB value.
+        await repository.pool().execute(
+            "UPDATE x_views_orders SET status='cancelled',updated_at=NOW() WHERE id=$1 AND status='canceled'",
+            order_uuid,
+        )
 
     refunded = await repository.refund_x_views_order(str(order_uuid), reason=reason)
     if refunded:
