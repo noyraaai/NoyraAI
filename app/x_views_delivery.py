@@ -298,17 +298,17 @@ async def _notify_failed_order(bot, order: dict, *, reason: str) -> None:
         if refunded:
             refund_note = f"{credits:,} credits were refunded to your balance."
             body = (
-                f"<code>X Views order {display_status.lower()}.</code>\\n\\n"
-                f"<code>Quantity: {quantity:,} views</code>\\n"
-                f"<code>Cost: {credits:,} credits</code>\\n\\n"
+                f"<code>X Views order {display_status.lower()}.</code>\n\n"
+                f"<code>Quantity: {quantity:,} views</code>\n"
+                f"<code>Cost: {credits:,} credits</code>\n\n"
                 f"<code>{credits:,} credits refunded to your balance.</code>"
             )
         else:
             refund_note = "Your refund is being reviewed. Please contact support."
             body = (
-                f"<code>X Views order {display_status.lower()}.</code>\\n\\n"
-                f"<code>Quantity: {quantity:,} views</code>\\n"
-                f"<code>Cost: {credits:,} credits</code>\\n\\n"
+                f"<code>X Views order {display_status.lower()}.</code>\n\n"
+                f"<code>Quantity: {quantity:,} views</code>\n"
+                f"<code>Cost: {credits:,} credits</code>\n\n"
                 "Your refund is being reviewed. Please contact support."
             )
 
