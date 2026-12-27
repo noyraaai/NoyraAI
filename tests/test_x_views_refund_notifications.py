@@ -4,6 +4,7 @@ import unittest
 from unittest.mock import AsyncMock, patch
 
 from app import x_views_refund_notifications as notifications
+from app import x_views_delivery as delivery
 
 
 ORDER_ID = "042e5c95-0d6d-4d85-b84b-ed1a02c8736f"
@@ -122,6 +123,58 @@ class RefundNotificationRecoveryTests(unittest.IsolatedAsyncioTestCase):
         query, _ = pool.executed[0]
         self.assertIn("failure_notified_at", query)
         self.assertIn("failure_notification_claimed_at", query)
+
+
+    async def test_existing_refund_sends_customer_cancellation_message_without_refunding_again(self):
+        bot = type("Bot", (), {})()
+        bot.send_message = AsyncMock()
+        order = {
+            "id": ORDER_ID,
+            "telegram_id": 6574617187,
+            "quantity": 3333,
+            "credits": 34,
+            "status": "refunded",
+            "delivery_type": "slow",
+            "provider_order_id": None,
+        }
+        with patch.object(delivery.refund_notifications, "claim", new=AsyncMock(return_value=True)), patch.object(
+            delivery.refund_notifications, "refund_state", new=AsyncMock(return_value="already_refunded")
+        ), patch.object(delivery.refund_notifications, "mark_sent", new=AsyncMock()) as mark_sent, patch.object(
+            delivery.refund_notifications, "schedule_retry", new=AsyncMock()
+        ) as retry, patch.object(delivery, "_edit_original_order_status", new=AsyncMock()):
+            await delivery._notify_failed_order(bot, order, reason="Recovering a pending X Views refund notification")
+
+        bot.send_message.assert_awaited_once()
+        args, kwargs = bot.send_message.await_args
+        self.assertEqual(args[0], 6574617187)
+        self.assertIn("canceled", args[1].lower())
+        self.assertIn("34 credits refunded", args[1].lower())
+        mark_sent.assert_awaited_once_with(ORDER_ID)
+        retry.assert_not_awaited()
+
+    async def test_telegram_send_failure_is_queued_for_retry(self):
+        bot = type("Bot", (), {})()
+        bot.send_message = AsyncMock(side_effect=RuntimeError("Telegram unavailable"))
+        order = {
+            "id": ORDER_ID,
+            "telegram_id": 6574617187,
+            "quantity": 3333,
+            "credits": 34,
+            "status": "refunded",
+            "delivery_type": "slow",
+            "provider_order_id": None,
+        }
+        with patch.object(delivery.refund_notifications, "claim", new=AsyncMock(return_value=True)), patch.object(
+            delivery.refund_notifications, "refund_state", new=AsyncMock(return_value="already_refunded")
+        ), patch.object(delivery.refund_notifications, "mark_sent", new=AsyncMock()) as mark_sent, patch.object(
+            delivery.refund_notifications, "schedule_retry", new=AsyncMock()
+        ) as retry, patch.object(delivery, "_edit_original_order_status", new=AsyncMock()):
+            await delivery._notify_failed_order(bot, order, reason="Recovering a pending X Views refund notification")
+
+        mark_sent.assert_not_awaited()
+        retry.assert_awaited_once()
+        self.assertEqual(retry.await_args.args[0], ORDER_ID)
+        self.assertIn("Telegram unavailable", retry.await_args.args[1])
 
 
 if __name__ == "__main__":
