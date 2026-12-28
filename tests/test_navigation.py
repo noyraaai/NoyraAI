@@ -155,7 +155,7 @@ def test_revenue_buyer_subscriber_and_payment_method_pages():
 
 
 
-def test_conversion_whitelist_is_on_system_page_and_persona_is_in_status():
+def test_conversion_whitelist_is_on_system_page_and_persona_is_not_in_status():
     markup = bot._admin_panel_keyboard(is_super_admin=True)
     buttons = [button for row in markup.inline_keyboard for button in row]
 
@@ -163,7 +163,7 @@ def test_conversion_whitelist_is_on_system_page_and_persona_is_in_status():
     assert not any(button.text == "My Persona" for button in buttons)
 
     status_source = inspect.getsource(bot.reply_admin_status)
-    assert 'text="My Persona", callback_data="user_persona:open"' in status_source
+    assert 'text="My Persona", callback_data="user_persona:open"' not in status_source
     assert 'text="Whitelist", callback_data="gc_pc_whitelist:open"' not in status_source
 
 
