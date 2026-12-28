@@ -16702,11 +16702,14 @@ async def _handle_pending_admin_action(
             await message.answer("No matching Noyra user was found. Try again or send /cancel.")
             return True
         user = dict(user)
-        if str(user.get("role") or "") != "user" or str(user.get("account_status") or "") != "active":
+        enabled = action == "gc_pc_whitelist_add"
+        if enabled and (
+            str(user.get("role") or "") != "user"
+            or str(user.get("account_status") or "") != "active"
+        ):
             await message.answer("Only active ordinary user accounts can be added to this whitelist.")
             return True
         target_id = int(user["telegram_id"])
-        enabled = action == "gc_pc_whitelist_add"
         try:
             changed = await credit_conversion.set_conversion_whitelist(
                 target_id, admin_telegram_id=int(message.from_user.id), enabled=enabled
