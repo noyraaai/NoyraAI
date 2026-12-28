@@ -4931,7 +4931,8 @@ async def _handle_pending_gc_pc_conversion(message: Message) -> bool:
         return True
 
     profile = await repository.get_telegram_profile(user_id)
-    display = html.escape(str((profile or {}).get("display_name") or "Noyra user"))
+    profile = dict(profile) if profile else {}
+    display = html.escape(str(profile.get("display_name") or "Noyra user"))
     username = str((profile or {}).get("username") or "")
     user_label = f"{display} (@{html.escape(username)})" if username else display
     alert = (
@@ -16700,6 +16701,7 @@ async def _handle_pending_admin_action(
         if not user:
             await message.answer("No matching Noyra user was found. Try again or send /cancel.")
             return True
+        user = dict(user)
         if str(user.get("role") or "") != "user" or str(user.get("account_status") or "") != "active":
             await message.answer("Only active ordinary user accounts can be added to this whitelist.")
             return True
