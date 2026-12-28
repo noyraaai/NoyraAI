@@ -41,6 +41,7 @@ from .credit_pools import calculate_purchase_bonus
 from .feature_vote import router as feature_vote_router
 
 from . import repository
+from . import credit_conversion
 from . import raid_reader
 
 from .resolver import (
@@ -428,7 +429,7 @@ def _has_active_durable_workflow(telegram_id: int) -> bool:
 _WORKFLOW_CALLBACK_EXACT = {
     "user_persona:filters", "user_persona:filters_cancel", "user_persona:filters_clear",
     "user_persona:prompt", "feedback:drop", "feedback:send", "feedback:skip",
-    "feedback:cancel", "credits:custom", "credits:purchase_cancel",
+    "feedback:cancel", "credits:custom", "credits:purchase_cancel", "credits:convert",
     "reply_admin:gas_wallet_key", "reply_admin:gas_ton_wallet_key",
     "reply_admin:gas_ton_api_key", "reply_admin:gas_solana_wallet_key",
     "reply_admin:paystack_setup", "revenue:buyer_search", "gas:deposit",
@@ -447,7 +448,7 @@ _WORKFLOW_CALLBACK_EXACT = {
     "reply_admin:receipt_logo", "reply_admin:oaaketh_token", "reply_admin:rates",
 }
 _WORKFLOW_CALLBACK_PREFIXES = (
-    "xviews_admin:", "credit_whitelist:", "refcampaign:",
+    "xviews_admin:", "credit_whitelist:", "gc_pc_whitelist:", "refcampaign:",
     "reply_admin:gas_multichain_key:", "gasr:cfg:", "gasr:val:",
     "reply_admin:gas_non_evm_key:", "reply_admin:payment_method_action:",
     "gas:amount:", "gas:amount_preset:", "gas:asset:",
@@ -634,6 +635,7 @@ BATCH_RETRY_DELAY_SECONDS = 1.0
 # the pending action while the user sends a Telegram ID.
 
 _pending_admin_actions: dict[int, str] = {}
+_pending_gc_pc_conversions: dict[int, dict[str, int]] = {}
 _background_tasks: set[asyncio.Task] = set()
 _pending_credit_gifts: dict[int, dict] = {}
 _pending_user_gifts: dict[int, dict] = {}
@@ -2054,13 +2056,15 @@ async def link_review_action(call: CallbackQuery):
 
 
 
-def _credits_purchase_keyboard(*, allow_gifting: bool = True, allow_purchase: bool = True) -> InlineKeyboardMarkup:
+def _credits_purchase_keyboard(*, allow_gifting: bool = True, allow_purchase: bool = True, allow_convert: bool = False) -> InlineKeyboardMarkup:
     actions = []
     if allow_purchase:
         actions.append(InlineKeyboardButton(style="success",  text="Purchase Credits", callback_data="credits:amounts"))
     if allow_gifting:
         actions.append(InlineKeyboardButton(style="success",  text="Gift Credits", callback_data="usergift:start"))
     rows = [actions] if actions else []
+    if allow_convert:
+        rows.append([InlineKeyboardButton(style="success", text="Convert", callback_data="credits:convert")])
     rows.append([InlineKeyboardButton(style="success",  text="← Back", callback_data="user_dashboard:open")])
     return InlineKeyboardMarkup(inline_keyboard=rows)
 
@@ -2123,9 +2127,11 @@ async def _show_credits(target, telegram_id: int) -> None:
             if whitelisted else "Rate: 1,000 credits = $1.00."
         )
     )
+    conversion_whitelisted = await credit_conversion.is_conversion_whitelisted(int(telegram_id))
     keyboard = _credits_purchase_keyboard(
         allow_gifting=(role == "user"),
         allow_purchase=(role in {"user", "admin"}),
+        allow_convert=(role == "user" and conversion_whitelisted),
     )
     if isinstance(target, CallbackQuery):
         await target.message.edit_text(text, parse_mode=ParseMode.HTML, reply_markup=keyboard)
@@ -2937,7 +2943,8 @@ async def _show_credit_purchase_whitelist(target) -> None:
         username = f" · @{html.escape(str(row['username']))}" if row["username"] else ""
         lines.append(
             f"{index}. <b>{html.escape(label)}</b>{username}\n"
-            f"<code>{int(row['telegram_id'])}</code>"
+            f"<code>{int(row['telegram_id'])}</code> · "
+            f"Status: <b>{'Enabled' if row.get('role') == 'user' and row.get('account_status') == 'active' else 'Disabled'}</b>"
         )
     markup = InlineKeyboardMarkup(inline_keyboard=[
         [
@@ -4856,6 +4863,161 @@ async def admin_ad_toggle(message: Message):
         return
     changed = await subscriptions.set_ad_campaign_active(int(parts[1]), parts[2].lower() == "on")
     await message.answer("Campaign updated." if changed else "Campaign not found.")
+
+@router.callback_query(F.data == "credits:convert")
+async def credits_convert_start(call: CallbackQuery):
+    user_id = int(call.from_user.id)
+    if await role_for(user_id) != "user" or not await credit_conversion.is_conversion_whitelisted(user_id):
+        await call.answer("G•C to P•C conversion is not enabled for your account.", show_alert=True)
+        return
+    balances = await credit_conversion.get_conversion_balances(user_id)
+    if balances["gc"] < credit_conversion.CONVERSION_MINIMUM:
+        await call.answer("You need at least 10 G•C to convert.", show_alert=True)
+        return
+    _pending_gc_pc_conversions[user_id] = {
+        "chat_id": int(call.message.chat.id),
+        "message_id": int(call.message.message_id),
+    }
+    await call.message.answer(
+        "<b>Convert G•C to P•C</b>\n\n"
+        f"Available G•C: <b>{balances['gc']:,}</b>\n"
+        f"Conversion fee: <b>{credit_conversion.CONVERSION_FEE} G•C</b>\n"
+        "Minimum request: <b>10 credits</b>\n\n"
+        "Send the amount of G•C you want to convert. Send /cancel to stop.",
+        parse_mode=ParseMode.HTML,
+    )
+    await call.answer()
+
+
+async def _handle_pending_gc_pc_conversion(message: Message) -> bool:
+    user_id = int(message.from_user.id)
+    if user_id not in _pending_gc_pc_conversions:
+        return False
+    raw = (message.text or "").strip()
+    if raw.lower() in {"/cancel", "/start"}:
+        _pending_gc_pc_conversions.pop(user_id, None)
+        await message.answer(
+            "Conversion cancelled.",
+            reply_markup=InlineKeyboardMarkup(inline_keyboard=[[
+                InlineKeyboardButton(style="success", text="My Credits", callback_data="credits:open"),
+                InlineKeyboardButton(style="success", text="My Dashboard", callback_data="user_dashboard:open"),
+            ]]),
+        )
+        return True
+    if not raw.isdigit():
+        await message.answer("Send a whole-number amount of G•C, or /cancel.")
+        return True
+    requested = int(raw)
+    _pending_gc_pc_conversions.pop(user_id, None)
+    try:
+        result = await credit_conversion.convert_gc_to_pc(
+            user_id, requested, idempotency_key=str(message.message_id)
+        )
+    except ValueError as exc:
+        await message.answer(
+            html.escape(str(exc)) + "\n\nSend another amount or /cancel.",
+            parse_mode=ParseMode.HTML,
+        )
+        if "not enabled for your account" not in str(exc).lower():
+            _pending_gc_pc_conversions[user_id] = {
+                "chat_id": int(message.chat.id),
+                "message_id": int(message.message_id),
+            }
+        return True
+    except Exception:
+        logger.exception("[G•C TO P•C] Conversion failed for telegram_id=%s", user_id)
+        await message.answer("The conversion could not be completed. No successful conversion was recorded.")
+        return True
+    if result.get("duplicate"):
+        await message.answer("This conversion request was already processed.")
+        return True
+
+    profile = await repository.get_telegram_profile(user_id)
+    profile = dict(profile) if profile else {}
+    display = html.escape(str(profile.get("display_name") or "Noyra user"))
+    username = str((profile or {}).get("username") or "")
+    user_label = f"{display} (@{html.escape(username)})" if username else display
+    alert = (
+        "<b>G•C to P•C Conversion</b>\n\n"
+        f"<b>User:</b> {user_label}\n"
+        f"<b>Telegram ID:</b> <code>{user_id}</code>\n"
+        f"<b>Requested:</b> {int(result['requested']):,} G•C\n"
+        f"<b>Fee:</b> {int(result['fee']):,} G•C\n"
+        f"<b>G•C deducted:</b> {int(result['gc_debit']):,}\n"
+        f"<b>P•C credited:</b> {int(result['pc_credit']):,}"
+    )
+    for admin_id in sorted(get_settings().super_admin_ids):
+        try:
+            await message.bot.send_message(int(admin_id), alert, parse_mode=ParseMode.HTML)
+        except Exception:
+            logger.exception("[G•C TO P•C] Super Admin alert failed admin=%s user=%s", admin_id, user_id)
+
+    await message.answer(
+        "<b>Conversion completed</b>\n\n"
+        f"G•C deducted: <b>{int(result['gc_debit']):,}</b>\n"
+        f"P•C received: <b>{int(result['pc_credit']):,}</b>\n"
+        f"Fee: <b>{int(result['fee']):,}</b>",
+        parse_mode=ParseMode.HTML,
+        reply_markup=InlineKeyboardMarkup(inline_keyboard=[[
+            InlineKeyboardButton(style="success", text="My Credits", callback_data="credits:open"),
+            InlineKeyboardButton(style="success", text="My Dashboard", callback_data="user_dashboard:open"),
+        ]]),
+    )
+    return True
+
+
+async def _show_gc_pc_conversion_whitelist(target) -> None:
+    rows = await credit_conversion.list_conversion_whitelist()
+    lines = [
+        "<b>G•C to P•C Conversion Whitelist</b>",
+        "",
+        f"<b>Whitelisted users:</b> {len(rows):,}",
+        "",
+    ]
+    if not rows:
+        lines.append("No users are currently whitelisted.")
+    for index, row in enumerate(rows, 1):
+        label = str(row.get("display_name") or row.get("username") or "Noyra user")
+        username = f" · @{html.escape(str(row['username']))}" if row.get("username") else ""
+        lines.append(
+            f"{index}. <b>{html.escape(label)}</b>{username}\n"
+            f"<code>{int(row['telegram_id'])}</code>"
+        )
+    markup = InlineKeyboardMarkup(inline_keyboard=[
+        [
+            InlineKeyboardButton(style="success", text="Whitelist User", callback_data="gc_pc_whitelist:add"),
+            InlineKeyboardButton(style="success", text="Remove User", callback_data="gc_pc_whitelist:remove"),
+        ],
+        [InlineKeyboardButton(style="success", text="← System / Bot Status", callback_data="reply_admin:status")],
+    ])
+    if isinstance(target, CallbackQuery):
+        await target.message.edit_text("\n".join(lines), parse_mode=ParseMode.HTML, reply_markup=markup)
+    else:
+        await target.answer("\n".join(lines), parse_mode=ParseMode.HTML, reply_markup=markup)
+
+
+@router.callback_query(F.data.startswith("gc_pc_whitelist:"))
+async def gc_pc_conversion_whitelist_actions(call: CallbackQuery):
+    if await role_for(call.from_user.id) != "super_admin":
+        await call.answer("Super Admin access is required.", show_alert=True)
+        return
+    action = call.data.split(":", 1)[1]
+    if action == "open":
+        await _show_gc_pc_conversion_whitelist(call)
+        await call.answer()
+        return
+    if action in {"add", "remove"}:
+        _pending_admin_actions[int(call.from_user.id)] = (
+            "gc_pc_whitelist_add" if action == "add" else "gc_pc_whitelist_remove"
+        )
+        verb = "whitelist" if action == "add" else "remove from the conversion whitelist"
+        await call.message.answer(
+            f"Send the username, Noyra ID or Telegram ID of the user to {verb}.\n\nSend /cancel to stop."
+        )
+        await call.answer()
+        return
+    await call.answer("Unknown whitelist action.", show_alert=True)
+
 
 @router.callback_query(F.data == "credits:open")
 async def credits_open(call: CallbackQuery):
@@ -16243,6 +16405,7 @@ async def reply_admin_status(
         rows.append([InlineKeyboardButton(style="success",  text="Paystack Naira Settings", callback_data="reply_admin:paystack")])
         rows.append([InlineKeyboardButton(style="success",  text="USD Exchange Rates", callback_data="reply_admin:rates")])
         rows.append([InlineKeyboardButton(style="success", text="X Boost Rates", callback_data="reply_admin:x_boost_rates")])
+        rows.append([InlineKeyboardButton(style="success", text="Whitelist", callback_data="gc_pc_whitelist:open")])
     rows.append([InlineKeyboardButton(style="success",  text="← Back", callback_data="user_dashboard:open")])
     await call.message.edit_text(
         text,
@@ -16527,6 +16690,65 @@ async def _handle_pending_admin_action(
         or ""
 
     ).strip()
+
+    if action in {"gc_pc_whitelist_add", "gc_pc_whitelist_remove"}:
+        if raw.lower() in {"/cancel", "/start"}:
+            _pending_admin_actions.pop(message.from_user.id, None)
+            await message.answer("Whitelist action cancelled.", reply_markup=_back_to_admin_keyboard("gc_pc_whitelist:open"))
+            return True
+        if not raw:
+            await message.answer("Send a Noyra User ID, Telegram ID or username, or /cancel.")
+            return True
+        user = await repository.find_user_account(raw)
+        if not user:
+            await message.answer("No matching Noyra user was found. Try again or send /cancel.")
+            return True
+        user = dict(user)
+        enabled = action == "gc_pc_whitelist_add"
+        if enabled and (
+            str(user.get("role") or "") != "user"
+            or str(user.get("account_status") or "") != "active"
+        ):
+            await message.answer("Only active ordinary user accounts can be added to this whitelist.")
+            return True
+        target_id = int(user["telegram_id"])
+        try:
+            changed = await credit_conversion.set_conversion_whitelist(
+                target_id, admin_telegram_id=int(message.from_user.id), enabled=enabled
+            )
+        except ValueError as exc:
+            await message.answer(html.escape(str(exc)), parse_mode=ParseMode.HTML)
+            return True
+        _pending_admin_actions.pop(message.from_user.id, None)
+        name = html.escape(str(user.get("display_name") or user.get("username") or target_id))
+        if enabled and changed:
+            try:
+                await message.bot.send_message(
+                    target_id,
+                    "<b>G•C to P•C conversion enabled</b>\n\n"
+                    "You can now convert your G•C into P•C from My Credits. "
+                    "A 5-credit fee applies to each conversion.",
+                    parse_mode=ParseMode.HTML,
+                    reply_markup=InlineKeyboardMarkup(inline_keyboard=[[
+                        InlineKeyboardButton(style="success", text="My Credits", callback_data="credits:open"),
+                        InlineKeyboardButton(style="success", text="My Dashboard", callback_data="user_dashboard:open"),
+                    ]]),
+                )
+                notice = "The user was whitelisted and notified."
+            except Exception:
+                logger.exception("[G•C TO P•C] Whitelist notification failed target=%s", target_id)
+                notice = "The user was whitelisted, but Telegram could not deliver the notification."
+        elif enabled:
+            notice = "The user is already whitelisted."
+        else:
+            notice = "The user was removed from the conversion whitelist." if changed else "The user was not on the conversion whitelist."
+        await message.answer(
+            f"<b>{'Whitelist updated' if changed else 'No change'}</b>\n\n"
+            f"User: {name}\nTelegram ID: <code>{target_id}</code>\n{notice}",
+            parse_mode=ParseMode.HTML,
+            reply_markup=_back_to_admin_keyboard("gc_pc_whitelist:open"),
+        )
+        return True
 
     if action.startswith("x_boost_rate_"):
         if message.chat.type != ChatType.PRIVATE:
@@ -20686,6 +20908,9 @@ async def generate_from_text(
     # Admin prompts have priority over every general-purpose text collector.
     # Restore directly from Postgres as a second line of defence if an in-memory
     # snapshot was lost or stale during a deployment/restart.
+    if not is_reader_event and message.text and await _handle_pending_gc_pc_conversion(message):
+        return
+
     if not is_reader_event and (message.text or message.caption or message.photo or message.video or message.document):
         pending_admin_action = await _restore_pending_admin_action(telegram_id)
         if pending_admin_action and await _handle_pending_admin_action(message):
