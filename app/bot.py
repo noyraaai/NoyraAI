@@ -430,6 +430,7 @@ _WORKFLOW_CALLBACK_EXACT = {
     "user_persona:filters", "user_persona:filters_cancel", "user_persona:filters_clear",
     "user_persona:prompt", "feedback:drop", "feedback:send", "feedback:skip",
     "feedback:cancel", "credits:custom", "credits:purchase_cancel", "credits:convert",
+    "credits:convert_back", "credits:convert_cancel",
     "reply_admin:gas_wallet_key", "reply_admin:gas_ton_wallet_key",
     "reply_admin:gas_ton_api_key", "reply_admin:gas_solana_wallet_key",
     "reply_admin:paystack_setup", "revenue:buyer_search", "gas:deposit",
@@ -1537,7 +1538,7 @@ def _admin_panel_keyboard(*, is_super_admin: bool, has_active_subscription: bool
                 InlineKeyboardButton(style="success",  text="My Referral", callback_data="referral:open"),
             ],
             [
-                InlineKeyboardButton(style="success",  text="My Persona", callback_data="user_persona:open"),
+                InlineKeyboardButton(style="success",  text="Whitelist", callback_data="gc_pc_whitelist:open"),
                 InlineKeyboardButton(style="success",  text="Referral Report", callback_data="super_report:referrals:0"),
             ],
         ]
@@ -2064,8 +2065,12 @@ def _credits_purchase_keyboard(*, allow_gifting: bool = True, allow_purchase: bo
         actions.append(InlineKeyboardButton(style="success",  text="Gift Credits", callback_data="usergift:start"))
     rows = [actions] if actions else []
     if allow_convert:
-        rows.append([InlineKeyboardButton(style="success", text="Convert", callback_data="credits:convert")])
-    rows.append([InlineKeyboardButton(style="success",  text="← Back", callback_data="user_dashboard:open")])
+        rows.append([
+            InlineKeyboardButton(style="success", text="Convert", callback_data="credits:convert"),
+            InlineKeyboardButton(style="success", text="← Back", callback_data="user_dashboard:open"),
+        ])
+    else:
+        rows.append([InlineKeyboardButton(style="success", text="← Back", callback_data="user_dashboard:open")])
     return InlineKeyboardMarkup(inline_keyboard=rows)
 
 
@@ -4864,6 +4869,32 @@ async def admin_ad_toggle(message: Message):
     changed = await subscriptions.set_ad_campaign_active(int(parts[1]), parts[2].lower() == "on")
     await message.answer("Campaign updated." if changed else "Campaign not found.")
 
+def _gc_pc_conversion_prompt_keyboard() -> InlineKeyboardMarkup:
+    return InlineKeyboardMarkup(inline_keyboard=[[
+        InlineKeyboardButton(style="success", text="My Credits", callback_data="credits:convert_back"),
+        InlineKeyboardButton(style="success", text="Cancel", callback_data="credits:convert_cancel"),
+    ]])
+
+
+def _gc_pc_conversion_result_keyboard() -> InlineKeyboardMarkup:
+    return InlineKeyboardMarkup(inline_keyboard=[[
+        InlineKeyboardButton(style="success", text="My Credits", callback_data="credits:open"),
+        InlineKeyboardButton(style="success", text="My Dashboard", callback_data="user_dashboard:open"),
+    ]])
+
+
+async def _edit_gc_pc_conversion_prompt(
+    bot, pending: dict[str, int], text: str, *, reply_markup: InlineKeyboardMarkup
+) -> None:
+    await bot.edit_message_text(
+        chat_id=int(pending["chat_id"]),
+        message_id=int(pending["message_id"]),
+        text=text,
+        parse_mode=ParseMode.HTML,
+        reply_markup=reply_markup,
+    )
+
+
 @router.callback_query(F.data == "credits:convert")
 async def credits_convert_start(call: CallbackQuery):
     user_id = int(call.from_user.id)
@@ -4878,58 +4909,101 @@ async def credits_convert_start(call: CallbackQuery):
         "chat_id": int(call.message.chat.id),
         "message_id": int(call.message.message_id),
     }
-    await call.message.answer(
-        "<b>Convert G•C to P•C</b>\n\n"
-        f"Available G•C: <b>{balances['gc']:,}</b>\n"
-        f"Conversion fee: <b>{credit_conversion.CONVERSION_FEE} G•C</b>\n"
-        "Minimum request: <b>10 credits</b>\n\n"
-        "Send the amount of G•C you want to convert. Send /cancel to stop.",
+    await call.message.edit_text(
+        "<b>Convert G•C to P•C</b>\\n\\n"
+        f"Available G•C: <b>{balances['gc']:,}</b>\\n"
+        f"Conversion fee: <b>{credit_conversion.CONVERSION_FEE} G•C</b>\\n"
+        "Minimum request: <b>10 credits</b>\\n\\n"
+        "Send the whole-number amount of G•C you want to convert.",
         parse_mode=ParseMode.HTML,
+        reply_markup=_gc_pc_conversion_prompt_keyboard(),
     )
     await call.answer()
 
 
+@router.callback_query(F.data.in_({"credits:convert_back", "credits:convert_cancel"}))
+async def credits_convert_navigation(call: CallbackQuery):
+    user_id = int(call.from_user.id)
+    if await role_for(user_id) != "user":
+        await call.answer("This option is for user accounts.", show_alert=True)
+        return
+    _pending_gc_pc_conversions.pop(user_id, None)
+    if call.data == "credits:convert_back":
+        await _show_credits(call, user_id)
+        await call.answer()
+        return
+    await call.message.edit_text(
+        "<b>Conversion cancelled.</b>",
+        parse_mode=ParseMode.HTML,
+        reply_markup=_gc_pc_conversion_result_keyboard(),
+    )
+    await call.answer("Conversion cancelled.")
+
+
 async def _handle_pending_gc_pc_conversion(message: Message) -> bool:
     user_id = int(message.from_user.id)
-    if user_id not in _pending_gc_pc_conversions:
+    pending = _pending_gc_pc_conversions.get(user_id)
+    if not pending:
         return False
     raw = (message.text or "").strip()
     if raw.lower() in {"/cancel", "/start"}:
         _pending_gc_pc_conversions.pop(user_id, None)
-        await message.answer(
-            "Conversion cancelled.",
-            reply_markup=InlineKeyboardMarkup(inline_keyboard=[[
-                InlineKeyboardButton(style="success", text="My Credits", callback_data="credits:open"),
-                InlineKeyboardButton(style="success", text="My Dashboard", callback_data="user_dashboard:open"),
-            ]]),
+        await _edit_gc_pc_conversion_prompt(
+            message.bot, pending, "<b>Conversion cancelled.</b>",
+            reply_markup=_gc_pc_conversion_result_keyboard(),
         )
         return True
     if not raw.isdigit():
-        await message.answer("Send a whole-number amount of G•C, or /cancel.")
+        await _edit_gc_pc_conversion_prompt(
+            message.bot, pending,
+            "<b>Convert G•C to P•C</b>\\n\\n"
+            "<i>Enter a whole-number amount.</i>\\n"
+            "Send the amount you want to convert.",
+            reply_markup=_gc_pc_conversion_prompt_keyboard(),
+        )
         return True
     requested = int(raw)
-    _pending_gc_pc_conversions.pop(user_id, None)
     try:
         result = await credit_conversion.convert_gc_to_pc(
             user_id, requested, idempotency_key=str(message.message_id)
         )
     except ValueError as exc:
-        await message.answer(
-            html.escape(str(exc)) + "\n\nSend another amount or /cancel.",
-            parse_mode=ParseMode.HTML,
-        )
-        if "not enabled for your account" not in str(exc).lower():
-            _pending_gc_pc_conversions[user_id] = {
-                "chat_id": int(message.chat.id),
-                "message_id": int(message.message_id),
-            }
+        error = html.escape(str(exc))
+        if "not enabled for your account" in str(exc).lower():
+            _pending_gc_pc_conversions.pop(user_id, None)
+            await _edit_gc_pc_conversion_prompt(
+                message.bot, pending,
+                f"<b>Conversion unavailable</b>\\n\\n{error}",
+                reply_markup=_gc_pc_conversion_result_keyboard(),
+            )
+        else:
+            balances = await credit_conversion.get_conversion_balances(user_id)
+            await _edit_gc_pc_conversion_prompt(
+                message.bot, pending,
+                "<b>Convert G•C to P•C</b>\\n\\n"
+                f"Available G•C: <b>{balances['gc']:,}</b>\\n"
+                f"<i>{error}</i>\\n\\n"
+                "Send another whole-number amount.",
+                reply_markup=_gc_pc_conversion_prompt_keyboard(),
+            )
         return True
     except Exception:
         logger.exception("[G•C TO P•C] Conversion failed for telegram_id=%s", user_id)
-        await message.answer("The conversion could not be completed. No successful conversion was recorded.")
+        await _edit_gc_pc_conversion_prompt(
+            message.bot, pending,
+            "<b>Conversion could not be completed.</b>\\n\\n"
+            "No successful conversion was recorded. You can try another amount.",
+            reply_markup=_gc_pc_conversion_prompt_keyboard(),
+        )
         return True
+
+    _pending_gc_pc_conversions.pop(user_id, None)
     if result.get("duplicate"):
-        await message.answer("This conversion request was already processed.")
+        await _edit_gc_pc_conversion_prompt(
+            message.bot, pending,
+            "<b>This conversion request was already processed.</b>",
+            reply_markup=_gc_pc_conversion_result_keyboard(),
+        )
         return True
 
     profile = await repository.get_telegram_profile(user_id)
@@ -4938,12 +5012,12 @@ async def _handle_pending_gc_pc_conversion(message: Message) -> bool:
     username = str((profile or {}).get("username") or "")
     user_label = f"{display} (@{html.escape(username)})" if username else display
     alert = (
-        "<b>G•C to P•C Conversion</b>\n\n"
-        f"<b>User:</b> {user_label}\n"
-        f"<b>Telegram ID:</b> <code>{user_id}</code>\n"
-        f"<b>Requested:</b> {int(result['requested']):,} G•C\n"
-        f"<b>Fee:</b> {int(result['fee']):,} G•C\n"
-        f"<b>G•C deducted:</b> {int(result['gc_debit']):,}\n"
+        "<b>G•C to P•C Conversion</b>\\n\\n"
+        f"<b>User:</b> {user_label}\\n"
+        f"<b>Telegram ID:</b> <code>{user_id}</code>\\n"
+        f"<b>Requested:</b> {int(result['requested']):,} G•C\\n"
+        f"<b>Fee:</b> {int(result['fee']):,} G•C\\n"
+        f"<b>G•C deducted:</b> {int(result['gc_debit']):,}\\n"
         f"<b>P•C credited:</b> {int(result['pc_credit']):,}"
     )
     for admin_id in sorted(get_settings().super_admin_ids):
@@ -4952,16 +5026,13 @@ async def _handle_pending_gc_pc_conversion(message: Message) -> bool:
         except Exception:
             logger.exception("[G•C TO P•C] Super Admin alert failed admin=%s user=%s", admin_id, user_id)
 
-    await message.answer(
-        "<b>Conversion completed</b>\n\n"
-        f"G•C deducted: <b>{int(result['gc_debit']):,}</b>\n"
-        f"P•C received: <b>{int(result['pc_credit']):,}</b>\n"
+    await _edit_gc_pc_conversion_prompt(
+        message.bot, pending,
+        "<b>Conversion completed</b>\\n\\n"
+        f"G•C deducted: <b>{int(result['gc_debit']):,}</b>\\n"
+        f"P•C received: <b>{int(result['pc_credit']):,}</b>\\n"
         f"Fee: <b>{int(result['fee']):,}</b>",
-        parse_mode=ParseMode.HTML,
-        reply_markup=InlineKeyboardMarkup(inline_keyboard=[[
-            InlineKeyboardButton(style="success", text="My Credits", callback_data="credits:open"),
-            InlineKeyboardButton(style="success", text="My Dashboard", callback_data="user_dashboard:open"),
-        ]]),
+        reply_markup=_gc_pc_conversion_result_keyboard(),
     )
     return True
 
@@ -4988,7 +5059,7 @@ async def _show_gc_pc_conversion_whitelist(target) -> None:
             InlineKeyboardButton(style="success", text="Whitelist User", callback_data="gc_pc_whitelist:add"),
             InlineKeyboardButton(style="success", text="Remove User", callback_data="gc_pc_whitelist:remove"),
         ],
-        [InlineKeyboardButton(style="success", text="← System / Bot Status", callback_data="reply_admin:status")],
+        [InlineKeyboardButton(style="success", text="← System", callback_data="super_admin:system")],
     ])
     if isinstance(target, CallbackQuery):
         await target.message.edit_text("\n".join(lines), parse_mode=ParseMode.HTML, reply_markup=markup)
@@ -5021,6 +5092,7 @@ async def gc_pc_conversion_whitelist_actions(call: CallbackQuery):
 
 @router.callback_query(F.data == "credits:open")
 async def credits_open(call: CallbackQuery):
+    _pending_gc_pc_conversions.pop(int(call.from_user.id), None)
     if await role_for(call.from_user.id) not in {"user", "admin", "super_admin"}:
         await call.answer("This option is for user accounts.", show_alert=True)
         return
@@ -16405,7 +16477,7 @@ async def reply_admin_status(
         rows.append([InlineKeyboardButton(style="success",  text="Paystack Naira Settings", callback_data="reply_admin:paystack")])
         rows.append([InlineKeyboardButton(style="success",  text="USD Exchange Rates", callback_data="reply_admin:rates")])
         rows.append([InlineKeyboardButton(style="success", text="X Boost Rates", callback_data="reply_admin:x_boost_rates")])
-        rows.append([InlineKeyboardButton(style="success", text="Whitelist", callback_data="gc_pc_whitelist:open")])
+        rows.append([InlineKeyboardButton(style="success", text="My Persona", callback_data="user_persona:open")])
     rows.append([InlineKeyboardButton(style="success",  text="← Back", callback_data="user_dashboard:open")])
     await call.message.edit_text(
         text,
