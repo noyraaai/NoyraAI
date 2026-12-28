@@ -44,6 +44,12 @@ WORKER_START_OFFSETS = {
         "noyra-subscriber-allowance-reset": 75,
         "noyra-x-likes-delivery": 45,
     },
+    "provider_notifications_core": {
+        "noyra-x-views-delivery": 0,
+        "noyra-x-likes-delivery": 45,
+        "noyra-x-comments-delivery": 90,
+        "noyra-provider-balance-monitor": 0,
+    },
     "bookmarks_xviews2_campaigns": {
         "noyra-x-views-delivery": 0,
         "noyra-x-bookmarks-delivery": 60,
@@ -358,6 +364,14 @@ async def run_workers() -> None:
                 ("noyra-x-likes-delivery", lambda: likes.likes_delivery_worker(bot)),
                 ("noyra-provider-balance-monitor", lambda: provider_balance_monitor_worker(bot)),
             ))
+            if group == "provider_notifications_core":
+                from . import x_comments
+
+                await x_comments.ensure_schema()
+                workers.append((
+                    "noyra-x-comments-delivery",
+                    lambda: x_comments.x_comments_delivery_worker(bot),
+                ))
 
         if group in {"bookmarks_xviews2_campaigns", "bookmarks_xviews2_campaigns_allowance"}:
             from . import repost
