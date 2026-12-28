@@ -38,6 +38,16 @@ CREATE TABLE IF NOT EXISTS credit_purchase_whitelist (
 CREATE INDEX IF NOT EXISTS ix_credit_purchase_whitelist_added
 ON credit_purchase_whitelist(added_at DESC);
 
+-- Separate allowlist for G•C to P•C conversion. This must never affect
+-- the existing special-purchase-rate whitelist above.
+CREATE TABLE IF NOT EXISTS gc_pc_conversion_whitelist (
+    telegram_id BIGINT PRIMARY KEY REFERENCES user_accounts(telegram_id) ON DELETE CASCADE,
+    added_by BIGINT NOT NULL,
+    added_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+CREATE INDEX IF NOT EXISTS ix_gc_pc_conversion_whitelist_added
+ON gc_pc_conversion_whitelist(added_at DESC);
+
 CREATE TABLE IF NOT EXISTS stream_tweets (
     tweet_id TEXT PRIMARY KEY,
     tweet_url TEXT NOT NULL,
