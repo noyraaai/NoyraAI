@@ -50,9 +50,11 @@ async def is_conversion_whitelisted(telegram_id: int) -> bool:
 
 async def list_conversion_whitelist(limit: int = 100) -> list[dict]:
     rows = await pool().fetch(
-        """SELECT w.telegram_id,w.added_by,w.added_at,tp.display_name,tp.username
+        """SELECT w.telegram_id,w.added_by,w.added_at,tp.display_name,tp.username,
+                  u.role,u.account_status
            FROM gc_pc_conversion_whitelist w
            LEFT JOIN telegram_profiles tp ON tp.telegram_id=w.telegram_id
+           LEFT JOIN user_accounts u ON u.telegram_id=w.telegram_id
            ORDER BY w.added_at DESC LIMIT $1""",
         max(1, min(int(limit), 500)),
     )
