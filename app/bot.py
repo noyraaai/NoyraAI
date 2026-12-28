@@ -2943,7 +2943,8 @@ async def _show_credit_purchase_whitelist(target) -> None:
         username = f" · @{html.escape(str(row['username']))}" if row["username"] else ""
         lines.append(
             f"{index}. <b>{html.escape(label)}</b>{username}\n"
-            f"<code>{int(row['telegram_id'])}</code>"
+            f"<code>{int(row['telegram_id'])}</code> · "
+            f"Status: <b>{'Enabled' if row.get('role') == 'user' and row.get('account_status') == 'active' else 'Disabled'}</b>"
         )
     markup = InlineKeyboardMarkup(inline_keyboard=[
         [
