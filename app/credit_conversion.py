@@ -39,7 +39,11 @@ def calculate_gc_pc_conversion(gc_balance: int, requested: int) -> dict[str, int
 
 async def is_conversion_whitelisted(telegram_id: int) -> bool:
     return bool(await pool().fetchval(
-        "SELECT EXISTS(SELECT 1 FROM gc_pc_conversion_whitelist WHERE telegram_id=$1)",
+        """SELECT EXISTS(
+               SELECT 1 FROM gc_pc_conversion_whitelist w
+               JOIN user_accounts u ON u.telegram_id=w.telegram_id
+               WHERE w.telegram_id=$1 AND u.role='user' AND u.account_status='active'
+           )""",
         int(telegram_id),
     ))
 
@@ -120,8 +124,12 @@ async def convert_gc_to_pc(
     async with pool().acquire() as conn:
         async with conn.transaction():
             allowed = await conn.fetchrow(
-                """SELECT telegram_id FROM gc_pc_conversion_whitelist
-                   WHERE telegram_id=$1 FOR SHARE""",
+                """SELECT w.telegram_id
+                   FROM gc_pc_conversion_whitelist w
+                   JOIN user_accounts u ON u.telegram_id=w.telegram_id
+                   WHERE w.telegram_id=$1
+                     AND u.role='user' AND u.account_status='active'
+                   FOR SHARE OF w, u""",
                 telegram_id,
             )
             if not allowed:
