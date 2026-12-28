@@ -8795,7 +8795,7 @@ async def x_boost_premium(call: CallbackQuery):
     await call.message.edit_text(
         "<code>𝕏 Premium Subscription\n\n"
         "Get your X Premium subscription for just $5.\n"
-        "To get yours, contact @Oaaketh.</code>",
+        "To get yours, contact </code><a href=\"https://t.me/Oaaketh\">@Oaaketh</a><code>.</code>",
         parse_mode=ParseMode.HTML,
         reply_markup=InlineKeyboardMarkup(inline_keyboard=[[
             InlineKeyboardButton(style="success", text="← X Boost", callback_data="xboost:open"),
