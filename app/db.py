@@ -41,7 +41,7 @@ ON credit_purchase_whitelist(added_at DESC);
 -- Separate allowlist for G•C to P•C conversion. This must never affect
 -- the existing special-purchase-rate whitelist above.
 CREATE TABLE IF NOT EXISTS gc_pc_conversion_whitelist (
-    telegram_id BIGINT PRIMARY KEY REFERENCES user_accounts(telegram_id) ON DELETE CASCADE,
+    telegram_id BIGINT PRIMARY KEY,
     added_by BIGINT NOT NULL,
     added_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
