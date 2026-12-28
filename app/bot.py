@@ -4910,10 +4910,10 @@ async def credits_convert_start(call: CallbackQuery):
         "message_id": int(call.message.message_id),
     }
     await call.message.edit_text(
-        "<b>Convert G•C to P•C</b>\\n\\n"
-        f"Available G•C: <b>{balances['gc']:,}</b>\\n"
-        f"Conversion fee: <b>{credit_conversion.CONVERSION_FEE} G•C</b>\\n"
-        "Minimum request: <b>10 credits</b>\\n\\n"
+        "<b>Convert G•C to P•C</b>\n\n"
+        f"Available G•C: <b>{balances['gc']:,}</b>\n"
+        f"Conversion fee: <b>{credit_conversion.CONVERSION_FEE} G•C</b>\n"
+        "Minimum request: <b>10 credits</b>\n\n"
         "Send the whole-number amount of G•C you want to convert.",
         parse_mode=ParseMode.HTML,
         reply_markup=_gc_pc_conversion_prompt_keyboard(),
@@ -4956,8 +4956,8 @@ async def _handle_pending_gc_pc_conversion(message: Message) -> bool:
     if not raw.isdigit():
         await _edit_gc_pc_conversion_prompt(
             message.bot, pending,
-            "<b>Convert G•C to P•C</b>\\n\\n"
-            "<i>Enter a whole-number amount.</i>\\n"
+            "<b>Convert G•C to P•C</b>\n\n"
+            "<i>Enter a whole-number amount.</i>\n"
             "Send the amount you want to convert.",
             reply_markup=_gc_pc_conversion_prompt_keyboard(),
         )
@@ -4973,16 +4973,16 @@ async def _handle_pending_gc_pc_conversion(message: Message) -> bool:
             _pending_gc_pc_conversions.pop(user_id, None)
             await _edit_gc_pc_conversion_prompt(
                 message.bot, pending,
-                f"<b>Conversion unavailable</b>\\n\\n{error}",
+                f"<b>Conversion unavailable</b>\n\n{error}",
                 reply_markup=_gc_pc_conversion_result_keyboard(),
             )
         else:
             balances = await credit_conversion.get_conversion_balances(user_id)
             await _edit_gc_pc_conversion_prompt(
                 message.bot, pending,
-                "<b>Convert G•C to P•C</b>\\n\\n"
-                f"Available G•C: <b>{balances['gc']:,}</b>\\n"
-                f"<i>{error}</i>\\n\\n"
+                "<b>Convert G•C to P•C</b>\n\n"
+                f"Available G•C: <b>{balances['gc']:,}</b>\n"
+                f"<i>{error}</i>\n\n"
                 "Send another whole-number amount.",
                 reply_markup=_gc_pc_conversion_prompt_keyboard(),
             )
@@ -4991,7 +4991,7 @@ async def _handle_pending_gc_pc_conversion(message: Message) -> bool:
         logger.exception("[G•C TO P•C] Conversion failed for telegram_id=%s", user_id)
         await _edit_gc_pc_conversion_prompt(
             message.bot, pending,
-            "<b>Conversion could not be completed.</b>\\n\\n"
+            "<b>Conversion could not be completed.</b>\n\n"
             "No successful conversion was recorded. You can try another amount.",
             reply_markup=_gc_pc_conversion_prompt_keyboard(),
         )
@@ -5012,12 +5012,12 @@ async def _handle_pending_gc_pc_conversion(message: Message) -> bool:
     username = str((profile or {}).get("username") or "")
     user_label = f"{display} (@{html.escape(username)})" if username else display
     alert = (
-        "<b>G•C to P•C Conversion</b>\\n\\n"
-        f"<b>User:</b> {user_label}\\n"
-        f"<b>Telegram ID:</b> <code>{user_id}</code>\\n"
-        f"<b>Requested:</b> {int(result['requested']):,} G•C\\n"
-        f"<b>Fee:</b> {int(result['fee']):,} G•C\\n"
-        f"<b>G•C deducted:</b> {int(result['gc_debit']):,}\\n"
+        "<b>G•C to P•C Conversion</b>\n\n"
+        f"<b>User:</b> {user_label}\n"
+        f"<b>Telegram ID:</b> <code>{user_id}</code>\n"
+        f"<b>Requested:</b> {int(result['requested']):,} G•C\n"
+        f"<b>Fee:</b> {int(result['fee']):,} G•C\n"
+        f"<b>G•C deducted:</b> {int(result['gc_debit']):,}\n"
         f"<b>P•C credited:</b> {int(result['pc_credit']):,}"
     )
     for admin_id in sorted(get_settings().super_admin_ids):
@@ -5028,9 +5028,9 @@ async def _handle_pending_gc_pc_conversion(message: Message) -> bool:
 
     await _edit_gc_pc_conversion_prompt(
         message.bot, pending,
-        "<b>Conversion completed</b>\\n\\n"
-        f"G•C deducted: <b>{int(result['gc_debit']):,}</b>\\n"
-        f"P•C received: <b>{int(result['pc_credit']):,}</b>\\n"
+        "<b>Conversion completed</b>\n\n"
+        f"G•C deducted: <b>{int(result['gc_debit']):,}</b>\n"
+        f"P•C received: <b>{int(result['pc_credit']):,}</b>\n"
         f"Fee: <b>{int(result['fee']):,}</b>",
         reply_markup=_gc_pc_conversion_result_keyboard(),
     )
