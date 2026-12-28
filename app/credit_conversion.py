@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import json
 import uuid
 
 from .db import pool
@@ -143,6 +144,11 @@ async def convert_gc_to_pc(
             )
             if prior:
                 metadata = prior["metadata"] or {}
+                if isinstance(metadata, str):
+                    try:
+                        metadata = json.loads(metadata)
+                    except (TypeError, ValueError):
+                        metadata = {}
                 return {
                     "duplicate": True,
                     "requested": int(metadata.get("requested", requested)),
@@ -170,7 +176,7 @@ async def convert_gc_to_pc(
                        telegram_id,amount,entry_type,reference,description,metadata
                    ) VALUES($1,$2,'debit',$3,$4,$5::jsonb)""",
                 telegram_id, -amounts["gc_debit"], gc_reference,
-                "G•C to P•C conversion and fee", __import__("json").dumps(metadata),
+                "G•C to P•C conversion and fee", json.dumps(metadata),
             )
             await conn.execute(
                 """INSERT INTO credit_ledger(
@@ -178,7 +184,7 @@ async def convert_gc_to_pc(
                    ) VALUES($1,$2,'credit',$3,$4,$5::jsonb)""",
                 telegram_id, amounts["pc_credit"], pc_reference,
                 "P•C received from G•C conversion",
-                __import__("json").dumps({**metadata, "source": "admin_purchase"}),
+                json.dumps({**metadata, "source": "admin_purchase"}),
             )
             await conn.execute(
                 """UPDATE credit_accounts
