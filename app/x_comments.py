@@ -45,6 +45,8 @@ async def ensure_schema() -> None:
     """)
     await pool().execute("""ALTER TABLE x_comment_orders ADD COLUMN IF NOT EXISTS completed_notified_at TIMESTAMPTZ""")
     await pool().execute("""ALTER TABLE x_comment_orders ADD COLUMN IF NOT EXISTS failure_notified_at TIMESTAMPTZ""")
+    await pool().execute("""ALTER TABLE x_comment_orders ADD COLUMN IF NOT EXISTS customer_message_chat_id BIGINT""")
+    await pool().execute("""ALTER TABLE x_comment_orders ADD COLUMN IF NOT EXISTS customer_message_id BIGINT""")
     await pool().execute("""ALTER TABLE x_comment_orders ADD COLUMN IF NOT EXISTS generation_mode TEXT""")
     await pool().execute("""ALTER TABLE x_comment_orders ADD COLUMN IF NOT EXISTS generation_quantity INTEGER NOT NULL DEFAULT 0""")
     await pool().execute("""ALTER TABLE x_comment_orders ADD COLUMN IF NOT EXISTS generation_credits BIGINT NOT NULL DEFAULT 0""")
@@ -301,6 +303,33 @@ def _notification_keyboard():
     ]])
 
 
+async def set_customer_message(order_id: str, *, chat_id: int, message_id: int) -> None:
+    await pool().execute(
+        """UPDATE x_comment_orders
+           SET customer_message_chat_id=$2, customer_message_id=$3
+           WHERE id=$1""",
+        uuid.UUID(str(order_id)), int(chat_id), int(message_id),
+    )
+
+
+async def _edit_original_order_message(bot, order: dict, body: str, *, reply_markup=None) -> bool:
+    chat_id = order.get("customer_message_chat_id")
+    message_id = order.get("customer_message_id")
+    if not chat_id or not message_id:
+        return False
+    try:
+        await bot.edit_message_text(
+            body, chat_id=int(chat_id), message_id=int(message_id),
+            parse_mode="HTML", reply_markup=reply_markup or _notification_keyboard(),
+            disable_web_page_preview=True,
+        )
+        return True
+    except Exception:
+        logger.info("[X_COMMENTS] Could not edit original order message %s; sending fallback",
+                    str(order.get("id", ""))[:8], exc_info=True)
+        return False
+
+
 async def _notify_super_admins(bot, order: dict, *, completed: bool) -> None:
     from .config import get_settings
     settings = get_settings()
@@ -346,57 +375,72 @@ async def _notify(bot, order: dict, *, completed: bool) -> None:
     short_id = order_id[:8].upper()
     status = str(order.get("status") or "").lower()
     reason = str(order.get("failure_reason") or "")
-    cancelled = status == "cancelled" or "cancelled" in reason.lower()
-    kind = "Custom" if str(order.get("comment_type")) == "custom" else "Random"
     post_url = str(order.get("post_url") or "").strip()
     linked_service = (
-        f'<a href="{html.escape(post_url, quote=True)}">𝕏 {kind} Comments</a>'
-        if post_url else f"𝕏 {kind} Comments"
+        f'<a href="{html.escape(post_url, quote=True)}">𝕏 Comments</a>'
+        if post_url else "𝕏 Comments"
     )
 
     if completed:
         body = (
-            f"<code>𝕏 {kind} Comment Order Completed</code>\n\n"
+            "<code>𝕏 Comments Order Completed</code>\n\n"
             f"Your {linked_service} order has been successfully completed!\n\n"
             f"Order ID: <code>{short_id}</code>\n"
             f"Quantity: <code>{quantity:,} comments</code>\n"
             f"Credits used: <code>{credits:,} credits</code>\n\n"
-            "<code>Completed</code>\nThank you for using Noyra!"
+            "<code>Completed</code>\n"
+            "Thank you for using Noyra!"
         )
+        try:
+            await _edit_original_order_message(bot, order, body)
+        except Exception:
+            logger.warning("Could not edit original order message %s", short_id, exc_info=True)
         await bot.send_message(
             telegram_id, body, parse_mode="HTML",
             reply_markup=_notification_keyboard(), disable_web_page_preview=True,
         )
         await pool().execute(
             """UPDATE x_comment_orders SET completed_notified_at=NOW()
-               WHERE id=$1 AND completed_notified_at IS NULL""",
-            uuid.UUID(order_id),
+               WHERE id=$1 AND completed_notified_at IS NULL""", uuid.UUID(order_id)
         )
         await _notify_super_admins(bot, order, completed=True)
         return
 
-    title = "Cancelled" if cancelled else "Refunded"
-    intro = (
-        "Your order was cancelled by the provider."
-        if cancelled else "Unfortunately, your comment order could not be completed."
-    )
-    body = (
-        f"<code>𝕏 {kind} Comment Order {title}</code>\n\n"
-        f"{intro}\n\n"
-        f"Order ID: <code>{short_id}</code>\n"
-        f"Quantity: <code>{quantity:,} comments</code>\n"
-        f"Order cost: <code>{credits:,} credits</code>\n\n"
-        f"<code>{credits:,} credits refunded</code>\n"
-        "Your credits have been returned to your balance."
-    )
+    refunded = status == "refunded"
+    if not refunded:
+        refunded = await refund_order(order_id, reason=reason or "Provider failed")
+    cancelled = status == "cancelled" or "cancelled" in reason.lower()
+    title = "𝕏 Comments Order Cancelled" if cancelled else "𝕏 Comments Order Failed"
+    intro = "Your order was cancelled by the provider." if cancelled else "Unfortunately, your comment order could not be completed."
+    if refunded:
+        body = (
+            f"<code>{title}</code>\n\n{intro}\n\n"
+            f"Order ID: <code>{short_id}</code>\n"
+            f"Quantity: <code>{quantity:,} comments</code>\n"
+            f"Order cost: <code>{credits:,} credits</code>\n\n"
+            f"<code>{credits:,} credits refunded</code>\n"
+            "Your credits have been returned to your balance."
+        )
+    else:
+        body = (
+            "<code>𝕏 Comments Refund Update</code>\n\n"
+            "Your order failed, but we couldn't automatically confirm the refund.\n\n"
+            f"Order ID: <code>{short_id}</code>\n"
+            f"Refund amount: <code>{credits:,} credits</code>\n\n"
+            "<code>Under review</code>\n"
+            "Our team has been notified. Your refund is being reviewed. Please contact support if needed."
+        )
+    try:
+        await _edit_original_order_message(bot, order, body)
+    except Exception:
+        logger.warning("Could not edit original order message %s", short_id, exc_info=True)
     await bot.send_message(
         telegram_id, body, parse_mode="HTML",
         reply_markup=_notification_keyboard(), disable_web_page_preview=True,
     )
     await pool().execute(
         """UPDATE x_comment_orders SET failure_notified_at=NOW()
-           WHERE id=$1 AND failure_notified_at IS NULL""",
-        uuid.UUID(order_id),
+           WHERE id=$1 AND failure_notified_at IS NULL""", uuid.UUID(order_id)
     )
     await _notify_super_admins(bot, order, completed=False)
 
