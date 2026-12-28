@@ -4932,11 +4932,7 @@ async def credits_convert_navigation(call: CallbackQuery):
         await _show_credits(call, user_id)
         await call.answer()
         return
-    await call.message.edit_text(
-        "<b>Conversion cancelled.</b>",
-        parse_mode=ParseMode.HTML,
-        reply_markup=_gc_pc_conversion_result_keyboard(),
-    )
+    await _show_credits(call, user_id)
     await call.answer("Conversion cancelled.")
 
 
