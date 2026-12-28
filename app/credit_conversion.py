@@ -67,8 +67,7 @@ async def set_conversion_whitelist(
         async with conn.transaction():
             user = await conn.fetchrow(
                 """SELECT telegram_id FROM user_accounts
-                   WHERE telegram_id=$1 AND role='user' AND account_status='active'
-                   FOR UPDATE""",
+                   WHERE telegram_id=$1 AND role='user' AND account_status='active'""",
                 telegram_id,
             )
             if enabled:
