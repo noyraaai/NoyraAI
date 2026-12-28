@@ -7390,6 +7390,9 @@ async def x_comment_confirm(call: CallbackQuery):
                 InlineKeyboardButton(style="success", text="My Dashboard", callback_data="user_dashboard:open"),
                 InlineKeyboardButton(style="success", text="My Orders", callback_data="xcomment:orders"),
             ]]), disable_web_page_preview=True)
+        await x_comments.set_customer_message(
+            order_id, chat_id=int(call.message.chat.id), message_id=int(call.message.message_id)
+        )
     except RssError as exc:
         if exc.uncertain:
             await x_comments.update_order(order_id, status="checking",
