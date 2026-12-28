@@ -2579,6 +2579,8 @@ async def super_admin_x_views_panel(call: CallbackQuery):
         lines = [f"<b>{html.escape(service_title)} {heading} Orders · Page {orders_page + 1}</b>", ""]
         for index, order in enumerate(orders, orders_page * page_size + 1):
             display_name = html.escape(str(order.get("display_name") or "Unknown"))
+            telegram_username = str(order.get("username") or "").strip().lstrip("@")
+            telegram_handle = f" · @{html.escape(telegram_username)}" if telegram_username else ""
             raw_status = str(order.get("status") or "unknown").lower()
             if service == "views":
                 delivery_type = str(order.get("delivery_type") or "quick").lower()
@@ -2607,7 +2609,7 @@ async def super_admin_x_views_panel(call: CallbackQuery):
             credits = int(order.get("credits") or 0)
             lines.append(
                 f"<b>{index}.</b> <code>{order_id}</code> · <code>{status_text}</code>\n"
-                f"<code>{display_name}</code> • <code>{quantity:,} {html.escape(unit_name)}</code> · <code>💳 {credits:,} credits</code>\n"
+                f"<code>{display_name}{telegram_handle}</code> • <code>{quantity:,} {html.escape(unit_name)}</code> · <code>💳 {credits:,} credits</code>\n"
                 f"<code>{date_text}</code> · {post_link}"
             )
             lines.append("")
