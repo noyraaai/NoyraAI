@@ -4917,10 +4917,11 @@ async def _handle_pending_gc_pc_conversion(message: Message) -> bool:
             html.escape(str(exc)) + "\n\nSend another amount or /cancel.",
             parse_mode=ParseMode.HTML,
         )
-        _pending_gc_pc_conversions[user_id] = {
-            "chat_id": int(message.chat.id),
-            "message_id": int(message.message_id),
-        }
+        if "not enabled for your account" not in str(exc).lower():
+            _pending_gc_pc_conversions[user_id] = {
+                "chat_id": int(message.chat.id),
+                "message_id": int(message.message_id),
+            }
         return True
     except Exception:
         logger.exception("[G•C TO P•C] Conversion failed for telegram_id=%s", user_id)
