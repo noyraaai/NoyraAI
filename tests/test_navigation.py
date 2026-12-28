@@ -152,3 +152,41 @@ def test_revenue_buyer_subscriber_and_payment_method_pages():
     assert 'text="← Previous"' not in subscriber_page
 
 
+
+
+
+def test_conversion_whitelist_is_on_system_page_and_persona_is_in_status():
+    markup = bot._admin_panel_keyboard(is_super_admin=True)
+    buttons = [button for row in markup.inline_keyboard for button in row]
+
+    assert any(button.text == "Whitelist" and button.callback_data == "gc_pc_whitelist:open" for button in buttons)
+    assert not any(button.text == "My Persona" for button in buttons)
+
+    status_source = inspect.getsource(bot.reply_admin_status)
+    assert 'text="My Persona", callback_data="user_persona:open"' in status_source
+    assert 'text="Whitelist", callback_data="gc_pc_whitelist:open"' not in status_source
+
+
+def test_whitelisted_credits_keyboard_places_convert_and_back_side_by_side():
+    markup = bot._credits_purchase_keyboard(allow_gifting=True, allow_purchase=True, allow_convert=True)
+
+    assert markup.inline_keyboard[-1][0].text == "Convert"
+    assert markup.inline_keyboard[-1][0].callback_data == "credits:convert"
+    assert markup.inline_keyboard[-1][1].text == "← Back"
+    assert markup.inline_keyboard[-1][1].callback_data == "user_dashboard:open"
+
+
+def test_conversion_prompt_edits_existing_message_and_uses_inline_cancel():
+    start_source = inspect.getsource(bot.credits_convert_start)
+    handler_source = inspect.getsource(bot._handle_pending_gc_pc_conversion)
+    navigation_source = inspect.getsource(bot.credits_convert_navigation)
+
+    assert "call.message.edit_text(" in start_source
+    assert "call.message.answer(" not in start_source
+    assert "Send /cancel" not in start_source
+    prompt_keyboard_source = inspect.getsource(bot._gc_pc_conversion_prompt_keyboard)
+    assert 'text="My Credits", callback_data="credits:convert_back"' in prompt_keyboard_source
+    assert 'text="Cancel", callback_data="credits:convert_cancel"' in prompt_keyboard_source
+    assert "edit_message_text(" in inspect.getsource(bot._edit_gc_pc_conversion_prompt)
+    assert "message.answer(" not in handler_source
+    assert "credits:convert_cancel" in navigation_source
