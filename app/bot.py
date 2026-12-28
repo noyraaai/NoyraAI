@@ -1535,7 +1535,7 @@ def _admin_panel_keyboard(*, is_super_admin: bool, has_active_subscription: bool
                 InlineKeyboardButton(style="success",  text="System / Bot Status", callback_data="reply_admin:status"),
             ],
             [
-                InlineKeyboardButton(style="success",  text="My Referral", callback_data="referral:open"),
+                InlineKeyboardButton(style="success",  text="𝕏 Boost Panel", callback_data="xviews_admin:open"),
             ],
             [
                 InlineKeyboardButton(style="success",  text="Whitelist", callback_data="gc_pc_whitelist:open"),
@@ -1567,9 +1567,6 @@ def _admin_panel_keyboard(*, is_super_admin: bool, has_active_subscription: bool
             [
                 InlineKeyboardButton(style="success",  text="Send Credit", callback_data="reply_admin:gift"),
                 InlineKeyboardButton(style="success",  text="Broadcast", callback_data="reply_admin:broadcast"),
-            ],
-            [
-                InlineKeyboardButton(style="success",  text="𝕏 Boost Panel", callback_data="xviews_admin:open"),
             ],
             [
                 InlineKeyboardButton(style="success",  text="← Main Dashboard", callback_data="user_dashboard:open"),
@@ -4878,7 +4875,6 @@ def _gc_pc_conversion_prompt_keyboard() -> InlineKeyboardMarkup:
 
 def _gc_pc_conversion_result_keyboard() -> InlineKeyboardMarkup:
     return InlineKeyboardMarkup(inline_keyboard=[[
-        InlineKeyboardButton(style="success", text="My Credits", callback_data="credits:open"),
         InlineKeyboardButton(style="success", text="My Dashboard", callback_data="user_dashboard:open"),
     ]])
 
@@ -16473,7 +16469,6 @@ async def reply_admin_status(
         rows.append([InlineKeyboardButton(style="success",  text="Paystack Naira Settings", callback_data="reply_admin:paystack")])
         rows.append([InlineKeyboardButton(style="success",  text="USD Exchange Rates", callback_data="reply_admin:rates")])
         rows.append([InlineKeyboardButton(style="success", text="X Boost Rates", callback_data="reply_admin:x_boost_rates")])
-        rows.append([InlineKeyboardButton(style="success", text="My Persona", callback_data="user_persona:open")])
     rows.append([InlineKeyboardButton(style="success",  text="← Back", callback_data="user_dashboard:open")])
     await call.message.edit_text(
         text,

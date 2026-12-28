@@ -155,7 +155,7 @@ def test_revenue_buyer_subscriber_and_payment_method_pages():
 
 
 
-def test_conversion_whitelist_is_on_system_page_and_persona_is_in_status():
+def test_conversion_whitelist_is_on_system_page_and_persona_is_not_in_status():
     markup = bot._admin_panel_keyboard(is_super_admin=True)
     buttons = [button for row in markup.inline_keyboard for button in row]
 
@@ -163,7 +163,7 @@ def test_conversion_whitelist_is_on_system_page_and_persona_is_in_status():
     assert not any(button.text == "My Persona" for button in buttons)
 
     status_source = inspect.getsource(bot.reply_admin_status)
-    assert 'text="My Persona", callback_data="user_persona:open"' in status_source
+    assert 'text="My Persona", callback_data="user_persona:open"' not in status_source
     assert 'text="Whitelist", callback_data="gc_pc_whitelist:open"' not in status_source
 
 
@@ -190,3 +190,34 @@ def test_conversion_prompt_edits_existing_message_and_uses_inline_cancel():
     assert "edit_message_text(" in inspect.getsource(bot._edit_gc_pc_conversion_prompt)
     assert "message.answer(" not in handler_source
     assert "credits:convert_cancel" in navigation_source
+
+
+
+def test_conversion_completed_keyboard_only_has_my_dashboard():
+    markup = bot._gc_pc_conversion_result_keyboard()
+
+    assert len(markup.inline_keyboard) == 1
+    assert len(markup.inline_keyboard[0]) == 1
+    button = markup.inline_keyboard[0][0]
+    assert button.text == "My Dashboard"
+    assert button.callback_data == "user_dashboard:open"
+
+
+def test_system_management_moves_x_boost_panel_into_my_referral_position():
+    markup = bot._admin_panel_keyboard(is_super_admin=True)
+    rows = markup.inline_keyboard
+
+    assert [button.text for button in rows[1]] == ["𝕏 Boost Panel"]
+    assert rows[1][0].callback_data == "xviews_admin:open"
+    assert not any(button.text in {"My Referral", "My Referrals"} for row in rows for button in row)
+    assert sum(button.callback_data == "xviews_admin:open" for row in rows for button in row) == 1
+    assert any(button.callback_data == "gc_pc_whitelist:open" for row in rows for button in row)
+    assert any(button.callback_data == "super_report:referrals:0" for row in rows for button in row)
+    assert any(button.callback_data == "reply_admin:gift" for row in rows for button in row)
+    assert any(button.callback_data == "reply_admin:broadcast" for row in rows for button in row)
+
+
+def test_system_bot_status_does_not_show_my_persona_button():
+    source = inspect.getsource(bot.reply_admin_status)
+
+    assert 'text="My Persona", callback_data="user_persona:open"' not in source
