@@ -11,6 +11,9 @@ from .db import pool
 
 logger = logging.getLogger(__name__)
 
+POLL_INTERVAL_SECONDS = 600
+IDLE_POLL_INTERVAL_SECONDS = 600
+
 RANDOM_SERVICE_ID = 6880
 CUSTOM_SERVICE_ID = 6881
 RANDOM_MIN = 20
@@ -491,4 +494,4 @@ async def x_comments_delivery_worker(bot) -> None:
             raise
         except Exception:
             logger.exception("[X_COMMENTS] Delivery worker pass failed")
-        await asyncio.sleep(5 if has_work else 45)
+        await asyncio.sleep(POLL_INTERVAL_SECONDS if has_work else IDLE_POLL_INTERVAL_SECONDS)
