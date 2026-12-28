@@ -2580,7 +2580,10 @@ async def super_admin_x_views_panel(call: CallbackQuery):
         for index, order in enumerate(orders, orders_page * page_size + 1):
             display_name = html.escape(str(order.get("display_name") or "Unknown"))
             telegram_username = str(order.get("username") or "").strip().lstrip("@")
-            telegram_handle = f" · @{html.escape(telegram_username)}" if telegram_username else ""
+            telegram_handle = (
+                f' · <a href="https://t.me/{html.escape(telegram_username, quote=True)}">@{html.escape(telegram_username)}</a>'
+                if telegram_username else ""
+            )
             raw_status = str(order.get("status") or "unknown").lower()
             if service == "views":
                 delivery_type = str(order.get("delivery_type") or "quick").lower()
@@ -2609,7 +2612,7 @@ async def super_admin_x_views_panel(call: CallbackQuery):
             credits = int(order.get("credits") or 0)
             lines.append(
                 f"<b>{index}.</b> <code>{order_id}</code> · <code>{status_text}</code>\n"
-                f"<code>{display_name}{telegram_handle}</code> • <code>{quantity:,} {html.escape(unit_name)}</code> · <code>💳 {credits:,} credits</code>\n"
+                f"<code>{display_name}</code>{telegram_handle} • <code>{quantity:,} {html.escape(unit_name)}</code> · <code>💳 {credits:,} credits</code>\n"
                 f"<code>{date_text}</code> · {post_link}"
             )
             lines.append("")
@@ -2622,7 +2625,7 @@ async def super_admin_x_views_panel(call: CallbackQuery):
             InlineKeyboardButton(style="primary", text="Next →", callback_data=f"{callback_prefix}:{order_filter}:{orders_page + 1}" if has_next else f"{callback_prefix}:{order_filter}:{orders_page}"),
         ]
         await call.message.edit_text(
-            copyable_page("\n".join(lines).rstrip()),
+            "\n".join(lines).rstrip(),
             parse_mode=ParseMode.HTML,
             reply_markup=InlineKeyboardMarkup(inline_keyboard=[
                 nav,
@@ -2697,10 +2700,14 @@ async def super_admin_x_views_panel(call: CallbackQuery):
         ]
         for index, row in enumerate(stats["buyers"], analytics_page * page_size + 1):
             name = html.escape(str(row.get("display_name") or "Unknown"))
-            handle = f" · @{html.escape(str(row['username']))}" if row.get("username") else ""
+            username = str(row.get("username") or "").strip().lstrip("@")
+            handle = (
+                f' · <a href="https://t.me/{html.escape(username, quote=True)}">@{html.escape(username)}</a>'
+                if username else ""
+            )
             lines.append(
-                f"{index}. <b>{name}</b>{handle} · TG <code>{int(row['telegram_id'])}</code>\n"
-                f"Orders <code>{int(row['orders']):,}</code> · Views <code>{int(row['views']):,}</code> · Credits <code>{int(row['credits']):,}</code>"
+                f"{index}. <code>{name}</code>{handle} · <code>TG {int(row['telegram_id'])}</code>\n"
+                f"<code>Orders {int(row['orders']):,} · Views {int(row['views']):,} · Credits {int(row['credits']):,}</code>"
             )
             lines.append("")
 
@@ -2718,9 +2725,10 @@ async def super_admin_x_views_panel(call: CallbackQuery):
             InlineKeyboardButton(style="success",  text="← 𝕏 Boost Panel", callback_data="xviews_admin:open")
         ])
         await call.message.edit_text(
-            copyable_page("\n".join(lines).rstrip()),
+            "\n".join(lines).rstrip(),
             parse_mode=ParseMode.HTML,
             reply_markup=InlineKeyboardMarkup(inline_keyboard=keyboard_rows),
+            disable_web_page_preview=True,
         )
         await call.answer()
         return
@@ -2866,11 +2874,15 @@ async def super_admin_x_views_panel(call: CallbackQuery):
         ]
         for index, row in enumerate(stats["buyers"], analytics_page * page_size + 1):
             name = html.escape(str(row.get("display_name") or "Unknown"))
-            handle = f" · @{html.escape(str(row['username']))}" if row.get("username") else ""
+            username = str(row.get("username") or "").strip().lstrip("@")
+            handle = (
+                f' · <a href="https://t.me/{html.escape(username, quote=True)}">@{html.escape(username)}</a>'
+                if username else ""
+            )
             lines.append(
-                f"{index}. <b>{name}</b>{handle} · TG <code>{int(row['telegram_id'])}</code>\n"
-                f"Orders <code>{int(row['orders']):,}</code> · <code>{int(row['quantity']):,} {quantity_label}</code> · Credits <code>{int(row['credits']):,}</code>"
-                + (f"\nWith Noyra <code>{int(row.get('noyra_generated_comments', 0)):,}</code> · AI credits <code>{int(row.get('ai_generation_credits', 0)):,}</code>"
+                f"{index}. <code>{name}</code>{handle} · <code>TG {int(row['telegram_id'])}</code>\n"
+                f"<code>Orders {int(row['orders']):,} · {int(row['quantity']):,} {quantity_label} · Credits {int(row['credits']):,}</code>"
+                + (f"\n<code>With Noyra {int(row.get('noyra_generated_comments', 0)):,} · AI credits {int(row.get('ai_generation_credits', 0)):,}</code>"
                    if service == "comments" else "")
             )
             lines.append("")
@@ -2890,9 +2902,10 @@ async def super_admin_x_views_panel(call: CallbackQuery):
             InlineKeyboardButton(style="success",  text="← 𝕏 Boost Panel", callback_data="xviews_admin:open")
         ])
         await call.message.edit_text(
-            copyable_page("\n".join(lines).rstrip()),
+            "\n".join(lines).rstrip(),
             parse_mode=ParseMode.HTML,
             reply_markup=InlineKeyboardMarkup(inline_keyboard=keyboard_rows),
+            disable_web_page_preview=True,
         )
         await call.answer()
         return
