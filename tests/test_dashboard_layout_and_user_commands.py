@@ -125,6 +125,8 @@ def test_x_boost_buttons_use_requested_rows_and_keep_callbacks():
     handler = source[handler_start:handler_end]
     assert "𝕏 Premium Subscription" in handler
     assert "Get your X Premium subscription for just $5." in handler
-    assert 'contact </code><a href="https://t.me/Oaaketh">@Oaaketh</a><code>.' in handler
+    assert "To get yours, contact </code>" in handler
+    assert "https://t.me/Oaaketh" in handler
+    assert "@Oaaketh</a><code>." in handler
     assert 'text="← X Boost", callback_data="xboost:open"' in handler
     assert 'text="My Dashboard", callback_data="user_dashboard:open"' in handler
