@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import asyncio
+
 import pytest
 
 from app import owlet_api_tester as tester
@@ -33,15 +35,14 @@ class FakeClient:
         return response
 
 
-@pytest.mark.asyncio
-async def test_same_key_is_sent_to_both_balance_endpoints(monkeypatch):
+def test_same_key_is_sent_to_both_balance_endpoints(monkeypatch):
     client = FakeClient([
         FakeResponse(payload={"balance": "12.50", "currency": "USD"}),
         FakeResponse(payload={"balance": "12.50", "currency": "USD"}),
     ])
     monkeypatch.setattr(tester.httpx, "AsyncClient", lambda **kwargs: client)
 
-    results = await tester.compare_shared_key_balances("temporary-test-key")
+    results = asyncio.run(tester.compare_shared_key_balances("temporary-test-key"))
 
     assert len(results) == 2
     assert all(result["ok"] for result in results)
@@ -49,15 +50,14 @@ async def test_same_key_is_sent_to_both_balance_endpoints(monkeypatch):
     assert all(call[1] == {"key": "temporary-test-key", "action": "balance"} for call in client.calls)
 
 
-@pytest.mark.asyncio
-async def test_endpoint_failures_are_reported_independently(monkeypatch):
+def test_endpoint_failures_are_reported_independently(monkeypatch):
     client = FakeClient([
         FakeResponse(status_code=404),
         FakeResponse(payload={"balance": "7", "currency": "USD"}),
     ])
     monkeypatch.setattr(tester.httpx, "AsyncClient", lambda **kwargs: client)
 
-    results = await tester.compare_shared_key_balances("temporary-test-key")
+    results = asyncio.run(tester.compare_shared_key_balances("temporary-test-key"))
 
     assert results[0]["ok"] is False
     assert results[0]["error"] == "HTTP 404."
@@ -65,12 +65,14 @@ async def test_endpoint_failures_are_reported_independently(monkeypatch):
     assert results[1]["balance"] == "7"
 
 
-@pytest.mark.asyncio
-async def test_provider_error_does_not_count_as_success(monkeypatch):
-    client = FakeClient([FakeResponse(payload={"error": "Invalid API key"}), FakeResponse(payload={"balance": "2"})])
+def test_provider_error_does_not_count_as_success(monkeypatch):
+    client = FakeClient([
+        FakeResponse(payload={"error": "Invalid API key"}),
+        FakeResponse(payload={"balance": "2"}),
+    ])
     monkeypatch.setattr(tester.httpx, "AsyncClient", lambda **kwargs: client)
 
-    results = await tester.compare_shared_key_balances("temporary-test-key")
+    results = asyncio.run(tester.compare_shared_key_balances("temporary-test-key"))
 
     assert results[0]["ok"] is False
     assert results[0]["error"] == "Invalid API key"
@@ -79,5 +81,4 @@ async def test_provider_error_does_not_count_as_success(monkeypatch):
 
 def test_rejects_invalid_key_length():
     with pytest.raises(ValueError):
-        import asyncio
         asyncio.run(tester.compare_shared_key_balances("short"))
