@@ -14535,10 +14535,10 @@ async def owlet_api_test_open(call: CallbackQuery):
         await call.answer("Super Admin access only.", show_alert=True)
         return
     await call.message.edit_text(
-        "<b>Owlet API Tester</b>\\n\\n"
-        "Test whether one API key works on both Owlet domains.\\n\\n"
-        "<b>Test A:</b> <code>https://theowlet.com/api/v2</code>\\n"
-        "<b>Test B:</b> <code>https://the-owlet.com/api/v2</code>\\n\\n"
+        "<b>Owlet API Tester</b>\n\n"
+        "Test whether one API key works on both Owlet domains.\n\n"
+        "<b>Test A:</b> <code>https://theowlet.com/api/v2</code>\n"
+        "<b>Test B:</b> <code>https://the-owlet.com/api/v2</code>\n\n"
         "The same key is sent to both using the read-only <code>balance</code> action. "
         "The key is used only for this test, is never saved, and is never logged. "
         "Existing SMM API settings and provider connections are not changed.",
@@ -14561,9 +14561,9 @@ async def owlet_api_test_key_start(call: CallbackQuery):
         return
     _pending_admin_actions[int(call.from_user.id)] = "owlet_api_shared_key_test"
     await call.message.answer(
-        "<b>Owlet Shared-Key Test</b>\\n\\n"
+        "<b>Owlet Shared-Key Test</b>\n\n"
         "Send the one API key you want to test. Noyra will check both domains "
-        "with a balance request only.\\n\\n"
+        "with a balance request only.\n\n"
         "The key will not be saved to Neon or Railway and the message will be deleted. "
         "Send /cancel to stop.",
         parse_mode=ParseMode.HTML,
@@ -16819,7 +16819,7 @@ async def _handle_pending_admin_action(
         except Exception:
             logger.exception("[OWLET TEST] Shared-key comparison failed; test key was not logged.")
             await message.answer(
-                "<b>Owlet API test could not be completed.</b>\\n\\n"
+                "<b>Owlet API test could not be completed.</b>\n\n"
                 "An internal error occurred. No provider settings were changed.",
                 parse_mode=ParseMode.HTML,
                 reply_markup=_back_to_admin_keyboard("owlet_test:open"),
@@ -16831,9 +16831,9 @@ async def _handle_pending_admin_action(
             if item["ok"]:
                 balance = html.escape(str(item.get("balance", "Unavailable")))
                 currency = html.escape(str(item.get("currency", "")))
-                lines.append(f"Result: Connected\\nBalance: <code>{balance} {currency}</code>")
+                lines.append(f"Result: Connected\nBalance: <code>{balance} {currency}</code>")
             else:
-                lines.append(f"Result: Failed\\nReason: {html.escape(str(item.get('error') or 'Unknown provider response'))[:300]}")
+                lines.append(f"Result: Failed\nReason: {html.escape(str(item.get('error') or 'Unknown provider response'))[:300]}")
             lines.append("")
         successful = [item for item in results if item["ok"]]
         if len(successful) == 2:
@@ -16850,9 +16850,9 @@ async def _handle_pending_admin_action(
             lines.append("<b>Conclusion:</b> The key worked on only one domain.")
         else:
             lines.append("<b>Conclusion:</b> The key was not accepted successfully by either domain.")
-        lines.append("\\nExisting SMM provider settings were not changed.")
+        lines.append("\nExisting SMM provider settings were not changed.")
         await message.answer(
-            "\\n".join(lines),
+            "\n".join(lines),
             parse_mode=ParseMode.HTML,
             reply_markup=_back_to_admin_keyboard("owlet_test:open"),
         )
