@@ -80,6 +80,7 @@ from .volboo import VolbooError, volboo_service
 from .paystack import PaystackError, paystack_service
 from .owlet import OwletError, owlet_client, format_rate
 from .the_owlet import TheOwletError, the_owlet_client
+from .owlet_api_tester import compare_shared_key_balances
 from . import bookmarks as x_bookmarks
 from . import likes as x_likes
 from . import x_comments
@@ -14519,12 +14520,55 @@ def _smm_keyboard() -> InlineKeyboardMarkup:
             InlineKeyboardButton(style="success",  text="Service Catalogue", callback_data="smm:services"),
         ],
         [InlineKeyboardButton(style="success",  text="The Owlet (the-owlet.com) Control", callback_data="theowlet:open")],
+        [InlineKeyboardButton(style="success",  text="Owlet API Tester", callback_data="owlet_test:open")],
         [InlineKeyboardButton(style="success",  text="Really Simple Social Control", callback_data="rss:open")],
         [InlineKeyboardButton(style="success",  text="← Admin Panel", callback_data="reply_admin:home")],
     ])
 
 
 
+
+
+@router.callback_query(F.data == "owlet_test:open")
+async def owlet_api_test_open(call: CallbackQuery):
+    if not _is_smm_super_admin(call.from_user.id):
+        await call.answer("Super Admin access only.", show_alert=True)
+        return
+    await call.message.edit_text(
+        "<b>Owlet API Tester</b>\\n\\n"
+        "Test whether one API key works on both Owlet domains.\\n\\n"
+        "<b>Test A:</b> <code>https://theowlet.com/api/v2</code>\\n"
+        "<b>Test B:</b> <code>https://the-owlet.com/api/v2</code>\\n\\n"
+        "The same key is sent to both using the read-only <code>balance</code> action. "
+        "The key is used only for this test, is never saved, and is never logged. "
+        "Existing SMM API settings and provider connections are not changed.",
+        parse_mode=ParseMode.HTML,
+        reply_markup=InlineKeyboardMarkup(inline_keyboard=[
+            [InlineKeyboardButton(style="success", text="Test Same API Key", callback_data="owlet_test:key")],
+            [InlineKeyboardButton(style="success", text="← SMM Control", callback_data="smm:open")],
+        ]),
+    )
+    await call.answer()
+
+
+@router.callback_query(F.data == "owlet_test:key")
+async def owlet_api_test_key_start(call: CallbackQuery):
+    if not _is_smm_super_admin(call.from_user.id):
+        await call.answer("Super Admin access only.", show_alert=True)
+        return
+    if call.message.chat.type != ChatType.PRIVATE:
+        await call.answer("Send the test API key only in your private chat with Noyra.", show_alert=True)
+        return
+    _pending_admin_actions[int(call.from_user.id)] = "owlet_api_shared_key_test"
+    await call.message.answer(
+        "<b>Owlet Shared-Key Test</b>\\n\\n"
+        "Send the one API key you want to test. Noyra will check both domains "
+        "with a balance request only.\\n\\n"
+        "The key will not be saved to Neon or Railway and the message will be deleted. "
+        "Send /cancel to stop.",
+        parse_mode=ParseMode.HTML,
+    )
+    await call.answer()
 
 
 @router.callback_query(F.data == "smm:config")
@@ -16753,6 +16797,66 @@ async def _handle_pending_admin_action(
         or ""
 
     ).strip()
+
+    if action == "owlet_api_shared_key_test":
+        if message.chat.type != ChatType.PRIVATE:
+            await message.answer("Please send the test API key only in your private chat with Noyra.")
+            return True
+        if raw.lower() in {"/cancel", "/start"}:
+            _pending_admin_actions.pop(message.from_user.id, None)
+            await message.answer("Owlet API test cancelled.", reply_markup=_back_to_admin_keyboard("owlet_test:open"))
+            return True
+        if len(raw) < 8 or len(raw) > 500 or raw == "0":
+            await message.answer("That API key length looks invalid. Send it again or /cancel.")
+            return True
+        _pending_admin_actions.pop(message.from_user.id, None)
+        try:
+            await message.delete()
+        except Exception:
+            pass
+        try:
+            results = await compare_shared_key_balances(raw)
+        except Exception:
+            logger.exception("[OWLET TEST] Shared-key comparison failed; test key was not logged.")
+            await message.answer(
+                "<b>Owlet API test could not be completed.</b>\\n\\n"
+                "An internal error occurred. No provider settings were changed.",
+                parse_mode=ParseMode.HTML,
+                reply_markup=_back_to_admin_keyboard("owlet_test:open"),
+            )
+            return True
+        lines = ["<b>Owlet Shared-Key Test</b>", ""]
+        for item in results:
+            lines.append(f"<b>{html.escape(item['label'])}</b>")
+            if item["ok"]:
+                balance = html.escape(str(item.get("balance", "Unavailable")))
+                currency = html.escape(str(item.get("currency", "")))
+                lines.append(f"Result: Connected\\nBalance: <code>{balance} {currency}</code>")
+            else:
+                lines.append(f"Result: Failed\\nReason: {html.escape(str(item.get('error') or 'Unknown provider response'))[:300]}")
+            lines.append("")
+        successful = [item for item in results if item["ok"]]
+        if len(successful) == 2:
+            same = (
+                str(successful[0].get("balance")) == str(successful[1].get("balance"))
+                and str(successful[0].get("currency") or "").upper() == str(successful[1].get("currency") or "").upper()
+            )
+            lines.append(
+                "<b>Conclusion:</b> Both domains accepted the same key and returned matching balances."
+                if same else
+                "<b>Conclusion:</b> Both domains accepted the same key, but their returned balances differ."
+            )
+        elif len(successful) == 1:
+            lines.append("<b>Conclusion:</b> The key worked on only one domain.")
+        else:
+            lines.append("<b>Conclusion:</b> The key was not accepted successfully by either domain.")
+        lines.append("\\nExisting SMM provider settings were not changed.")
+        await message.answer(
+            "\\n".join(lines),
+            parse_mode=ParseMode.HTML,
+            reply_markup=_back_to_admin_keyboard("owlet_test:open"),
+        )
+        return True
 
     if action in {"gc_pc_whitelist_add", "gc_pc_whitelist_remove"}:
         if raw.lower() in {"/cancel", "/start"}:
