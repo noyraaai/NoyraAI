@@ -113,13 +113,19 @@ def test_x_boost_buttons_use_requested_rows_and_keep_callbacks():
     keyboard_end = source.index(chr(10) + chr(10) + '@router.callback_query(F.data == "xboost:open")', keyboard_start)
     keyboard = source[keyboard_start:keyboard_end]
 
-    premium = keyboard.index('text="𝕏 Premium", callback_data="xboost:premium"')
+    likes = keyboard.index('text="𝕏 Likes", callback_data="xboost:likes"')
+    comment = keyboard.index('text="𝕏 Comment", callback_data="xboost:comment"')
+    views = keyboard.index('text="𝕏 Views", callback_data="xviews:open"')
     repost = keyboard.index('text="𝕏 Repost", callback_data="xboost:repost"')
     bookmarks = keyboard.index('text="𝕏 Bookmarks", callback_data="xboost:bookmarks"')
-    assert premium < repost < bookmarks
+    back = keyboard.index('text="← Back", callback_data="user_dashboard:open"')
+    assert likes < comment < views < repost < bookmarks < back
+    assert 'text="𝕏 Premium"' not in keyboard
+    assert 'callback_data="xboost:premium"' not in keyboard
     assert 'text="𝕏 Followers"' not in keyboard
-    assert keyboard.count("callback_data=") == 7
+    assert keyboard.count("callback_data=") == 6
 
+    # The Premium feature handler remains intact; only its menu button is removed.
     handler_start = source.index('@router.callback_query(F.data == "xboost:premium")')
     handler_end = source.index(chr(10) + chr(10) + "@router.callback_query", handler_start)
     handler = source[handler_start:handler_end]
