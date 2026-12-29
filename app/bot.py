@@ -3555,9 +3555,7 @@ def _feedback_prompt_text() -> str:
         "<b>Help us improve Noyra AI!</b>\n\n"
         "Share your honest feedback about your experience with Noyra. "
         "Tell us what works, what needs improvement, or what you would like us to add.\n\n"
-        "<b>Your reward:</b>\n"
-        "250 Reply Credits\n"
-        "50 X Views Credits"
+        "Your feedback helps us improve Noyra. Thank you for taking the time to share it."
     )
 
 
@@ -3984,7 +3982,7 @@ async def start_command(message: Message, command: CommandObject):
 @router.callback_query(F.data == "feedback:drop")
 async def feedback_drop(call: CallbackQuery):
     if await role_for(call.from_user.id) != "user":
-        await call.answer("Feedback rewards are available to user accounts.", show_alert=True)
+        await call.answer("Feedback is available to user accounts.", show_alert=True)
         return
     telegram_id = int(call.from_user.id)
     _pending_feedback.add(telegram_id)
@@ -3994,7 +3992,7 @@ async def feedback_drop(call: CallbackQuery):
     await call.message.edit_text(
         "<b>Drop your feedback</b>\n\n"
         "Write your honest feedback about Noyra AI and send it here. "
-        "Your reward will be credited after your feedback is received by our team.",
+        "Your feedback will be shared with our team.",
         parse_mode=ParseMode.HTML,
         reply_markup=InlineKeyboardMarkup(inline_keyboard=[[
             InlineKeyboardButton(style="success",  text="Cancel", callback_data="feedback:cancel"),
@@ -4020,7 +4018,7 @@ async def feedback_send(call: CallbackQuery):
     if submission_id is None:
         _pending_feedback_drafts.pop(telegram_id, None)
         _pending_feedback_messages.pop(telegram_id, None)
-        await call.answer("Feedback was already submitted and rewarded.", show_alert=True)
+        await call.answer("Feedback was already submitted.", show_alert=True)
         return
     username = (
         "@" + html.escape(str(call.from_user.username))
@@ -4054,9 +4052,9 @@ async def feedback_send(call: CallbackQuery):
     try:
         await repository.reward_feedback_submission(submission_id)
     except Exception:
-        logger.exception("[FEEDBACK] Reward failed for submission %s", submission_id)
+        logger.exception("[FEEDBACK] Could not mark submission %s as received", submission_id)
         await call.answer(
-            "Your feedback reached the Super Admin, but the reward is pending. Please try Send again.",
+            "Your feedback reached the Super Admin, but confirmation failed. Please try Send again.",
             show_alert=True,
         )
         return
@@ -4064,14 +4062,12 @@ async def feedback_send(call: CallbackQuery):
     _pending_feedback.discard(telegram_id)
     _pending_feedback_messages.pop(telegram_id, None)
     await call.message.edit_text(
-        "🎉 <b>Your feedback reward is here.</b>\n\n"
-        "250 Credits to generate replies.\n\n"
-        "50 Credits to buy Views on your tweets.\n\n"
-        "Thanks for your using Noyra AI.",
+        "<b>Thank you for your feedback!</b>\n\n"
+        "Your feedback has been received by our team. We appreciate you helping us improve Noyra AI.",
         parse_mode=ParseMode.HTML,
         reply_markup=_feedback_reward_keyboard(),
     )
-    await call.answer("Feedback delivered. Your rewards have been credited.")
+    await call.answer("Feedback delivered successfully. Thank you!")
 
 
 @router.callback_query(F.data.in_({"feedback:skip", "feedback:cancel"}))

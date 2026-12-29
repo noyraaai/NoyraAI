@@ -3879,7 +3879,7 @@ async def create_feedback_submission(
 
 
 async def reward_feedback_submission(submission_id: int) -> bool:
-    """Award both feedback rewards exactly once after an admin has received the submission."""
+    """Mark feedback as received exactly once, without granting promotional credits."""
     async with pool().acquire() as conn:
         async with conn.transaction():
             submission = await conn.fetchrow(
@@ -3892,47 +3892,8 @@ async def reward_feedback_submission(submission_id: int) -> bool:
             if not submission or submission["rewarded_at"] is not None:
                 return False
             telegram_id = int(submission["telegram_id"])
-            credited = await conn.fetchrow(
-                """
-                INSERT INTO credit_ledger(
-                    telegram_id,amount,entry_type,reference,description,metadata
-                )
-                VALUES($1,250,'credit',$2,'Noyra feedback reward: reply credits',
-                       '{"source":"feedback_reward","reward_type":"reply_credits"}'::jsonb)
-                ON CONFLICT(reference) DO NOTHING
-                RETURNING id
-                """,
-                telegram_id,f"feedback-reward-replies:{telegram_id}",
-            )
-            if credited:
-                await conn.execute(
-                    """
-                    INSERT INTO credit_accounts(telegram_id,balance,updated_at)
-                    VALUES($1,250,NOW())
-                    ON CONFLICT(telegram_id) DO UPDATE SET
-                        balance=credit_accounts.balance+250,updated_at=NOW()
-                    """,
-                    telegram_id,
-                )
-            bonus = await conn.fetchrow(
-                """
-                INSERT INTO x_views_bonus_grants(
-                    campaign_id,telegram_id,bonus_credits,remaining_credits,awarded_at,expires_at
-                )
-                VALUES('feedback_reward_202612',$1,50,50,NOW(),'infinity'::timestamptz)
-                ON CONFLICT(campaign_id,telegram_id) DO NOTHING
-                RETURNING telegram_id
-                """,
-                telegram_id,
-            )
-            if bonus:
-                await conn.execute(
-                    """
-                    UPDATE x_views_bonus_campaigns
-                    SET recipients_count=recipients_count+1
-                    WHERE campaign_id='feedback_reward_202612'
-                    """
-                )
+            # Keep rewarded_at as the existing one-submission/processed marker.
+            # Do not modify historical ledger entries or bonus grants.
             await conn.execute(
                 """
                 UPDATE user_feedback_submissions SET rewarded_at=NOW(),updated_at=NOW()
