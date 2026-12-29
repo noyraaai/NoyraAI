@@ -16813,7 +16813,12 @@ async def _handle_pending_admin_action(
         try:
             await message.delete()
         except Exception:
-            pass
+            await message.answer(
+                "I couldn't delete the message containing the test key, so I did not run the test. "
+                "Please delete that message manually and try again.",
+                reply_markup=_back_to_admin_keyboard("owlet_test:open"),
+            )
+            return True
         try:
             results = await compare_shared_key_balances(raw)
         except Exception:
