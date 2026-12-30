@@ -86,7 +86,7 @@ from . import likes as x_likes
 from . import x_comments
 from . import repost as x_repost
 from .rss import RssError, rss_client
-from .x_views_delivery import _slow_drip_batch_interval_seconds, _slow_drip_batch_plan, _notify_failed_order
+from .x_views_delivery import _slow_drip_batch_interval_seconds, _slow_drip_batch_plan, _slow_drip_batch_schedule_seconds, _notify_failed_order
 from . import secure_config
 from .oaaketh.runtime import oaaketh_runtime
 
@@ -10031,6 +10031,8 @@ async def x_views_confirm(call: CallbackQuery):
         if delivery == "slow":
             started_at = datetime.now(timezone.utc)
             interval_seconds = _slow_drip_batch_interval_seconds(duration_seconds, len(batch_plan))
+            batch_schedule = _slow_drip_batch_schedule_seconds(duration_seconds, len(batch_plan))
+            schedule_anchor = order.get("delivery_started_at") or started_at
             delivery_state = {
                 "total_views": quantity,
                 "remaining_views": quantity - provider_quantity,
@@ -10038,6 +10040,8 @@ async def x_views_confirm(call: CallbackQuery):
                 "initial_batch_quantity": provider_quantity,
                 "batch_plan": batch_plan,
                 "batch_interval_seconds": interval_seconds,
+                "batch_schedule_seconds": batch_schedule,
+                "batch_schedule_anchor_at": schedule_anchor.isoformat() if hasattr(schedule_anchor, "isoformat") else str(schedule_anchor),
                 "remaining_batch_plan": batch_plan[1:],
                 "next_batch_number": 2,
                 "batches": [{
@@ -10049,7 +10053,7 @@ async def x_views_confirm(call: CallbackQuery):
             }
             await repository.update_x_views_delivery_state(
                 order_id, delivery_state=delivery_state,
-                next_batch_at=(order.get("delivery_started_at") or started_at) + timedelta(seconds=interval_seconds),
+                next_batch_at=(order.get("delivery_started_at") or started_at) + timedelta(seconds=(batch_schedule[1] if len(batch_schedule) > 1 else duration_seconds)),
                 provider_response=provider_response or {},
             )
         status_text = (
