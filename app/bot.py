@@ -1646,7 +1646,7 @@ async def _creator_home_keyboard(
     if is_super_admin:
         rows.append([InlineKeyboardButton(style="success",  text="System", callback_data="super_admin:system")])
     elif has_active_subscription:
-        rows.append([InlineKeyboardButton(style="success",  text="Priority Access", callback_data="subscriber_access:open")])
+        rows.append([InlineKeyboardButton(style="success",  text="Earlier Access", callback_data="subscriber_access:open")])
     else:
         rows.append([InlineKeyboardButton(style="success",  text="Subscribe", callback_data="subscribe:open")])
     return InlineKeyboardMarkup(inline_keyboard=rows)
@@ -10481,7 +10481,7 @@ async def subscriber_access_open(call: CallbackQuery):
         await call.answer("Active subscribers only.", show_alert=True)
         return
     await call.message.edit_text(
-        "<b>Priority Access</b>\n\nComing soon...",
+        "<b>Earlier Access</b>\n\nComing soon...",
         parse_mode=ParseMode.HTML,
         reply_markup=InlineKeyboardMarkup(inline_keyboard=[[
             InlineKeyboardButton(style="success", text="← Back to Dashboard", callback_data="user_dashboard:open")
