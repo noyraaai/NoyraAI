@@ -9969,7 +9969,7 @@ async def x_views_confirm(call: CallbackQuery):
     uncertain = False
     if delivery == "quick":
         try:
-            result = await rss_client.add_order(6451, post_url, provider_quantity)
+            result = await rss_client.add_order(6446, post_url, provider_quantity)
             provider_response = result if isinstance(result, dict) else {"response": str(result)[:500]}
             provider_order_id = str(result.get("order") or result.get("order_id") or "") if isinstance(result, dict) else ""
             if not provider_order_id:
@@ -9996,7 +9996,7 @@ async def x_views_confirm(call: CallbackQuery):
                     provider_response["uncertain"] = uncertain
     else:
         try:
-            result = await rss_client.add_order(6451, post_url, provider_quantity)
+            result = await rss_client.add_order(6446, post_url, provider_quantity)
             provider_response = result if isinstance(result, dict) else {"response": str(result)[:500]}
             provider_order_id = str(result.get("order") or result.get("order_id") or "") if isinstance(result, dict) else ""
             if not provider_order_id:

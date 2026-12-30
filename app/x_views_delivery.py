@@ -198,7 +198,7 @@ async def _submit_batch(post_url: str, quantity: int, preferred_provider: str) -
     for provider in providers:
         try:
             result = (
-                await rss_client.add_order(6451, post_url, int(quantity))
+                await rss_client.add_order(6446, post_url, int(quantity))
                 if provider == "rss"
                 else await owlet_client.add_order(22178, post_url, int(quantity))
             )
@@ -219,7 +219,7 @@ async def _submit_batch(post_url: str, quantity: int, preferred_provider: str) -
 async def _submit_rss_batch(post_url: str, quantity: int) -> tuple[str, str, dict] | None:
     """Submit a replacement through RSS only; never fall back to Owlet."""
     try:
-        result = await rss_client.add_order(6451, post_url, int(quantity))
+        result = await rss_client.add_order(6446, post_url, int(quantity))
     except RssError:
         logger.exception("[X_VIEWS] RSS-only replacement submission failed")
         raise
@@ -621,7 +621,7 @@ async def recover_stuck_owlet_quick_orders(bot, *, shard_count: int = 1, shard_i
         order_id = str(order.get("id") or "")
         try:
             result = await rss_client.add_order(
-                6451, str(order.get("post_url") or ""), int(order.get("quantity") or 0)
+                6446, str(order.get("post_url") or ""), int(order.get("quantity") or 0)
             )
             payload = result if isinstance(result, dict) else {"response": str(result)[:500]}
             rss_order_id = str(payload.get("order") or payload.get("order_id") or "").strip()
