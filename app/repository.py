@@ -4198,14 +4198,13 @@ async def create_x_views_order(telegram_id: int, *, order_id: str, post_url: str
         clean_batch_plan = []
     started_at = datetime.now(timezone.utc) if delivery_type == "slow" else None
     deadline_at = started_at + timedelta(seconds=delivery_duration_seconds) if started_at else None
-    finish_by = deadline_at - timedelta(minutes=45) if deadline_at else None
+    finish_by = deadline_at
     batch_interval_seconds = None
     if delivery_type == "slow":
-        finish_window_seconds = max(0, delivery_duration_seconds - 45 * 60)
         if len(clean_batch_plan) > 1:
-            batch_interval_seconds = min(90 * 60, max(15 * 60, finish_window_seconds // (len(clean_batch_plan) - 1)))
+            batch_interval_seconds = max(300, (delivery_duration_seconds - 300) // (len(clean_batch_plan) - 1))
         else:
-            batch_interval_seconds = 90 * 60
+            batch_interval_seconds = delivery_duration_seconds
     next_batch_at = started_at + timedelta(seconds=batch_interval_seconds) if started_at else None
     order_id = uuid.UUID(str(order_id))
     async with pool().acquire() as conn:
