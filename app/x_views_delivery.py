@@ -620,9 +620,13 @@ async def _process_slow_order(bot, order: dict) -> None:
             rebased = _slow_drip_batch_schedule_seconds(
                 remaining_seconds, len(remaining_plan) + 1
             )
-            state["batch_schedule_seconds"] = rebased
+            # Keep offsets indexed by the total number of batches already
+            # submitted so subsequent worker runs continue at the right slot.
+            state["batch_schedule_seconds"] = ([0] * len(batches)) + rebased[1:]
             state["batch_schedule_anchor_at"] = now.isoformat()
-            next_batch_at = now + timedelta(seconds=rebased[1])
+            next_batch_at = now + timedelta(
+                seconds=int(state["batch_schedule_seconds"][len(batches)])
+            )
         else:
             next_batch_at = scheduled
 
