@@ -4198,14 +4198,13 @@ async def create_x_views_order(telegram_id: int, *, order_id: str, post_url: str
         clean_batch_plan = []
     started_at = datetime.now(timezone.utc) if delivery_type == "slow" else None
     deadline_at = started_at + timedelta(seconds=delivery_duration_seconds) if started_at else None
-    finish_by = deadline_at - timedelta(minutes=45) if deadline_at else None
+    finish_by = deadline_at
     batch_interval_seconds = None
     if delivery_type == "slow":
-        finish_window_seconds = max(0, delivery_duration_seconds - 45 * 60)
         if len(clean_batch_plan) > 1:
-            batch_interval_seconds = min(90 * 60, max(15 * 60, finish_window_seconds // (len(clean_batch_plan) - 1)))
+            batch_interval_seconds = max(300, (delivery_duration_seconds - 300) // (len(clean_batch_plan) - 1))
         else:
-            batch_interval_seconds = 90 * 60
+            batch_interval_seconds = delivery_duration_seconds
     next_batch_at = started_at + timedelta(seconds=batch_interval_seconds) if started_at else None
     order_id = uuid.UUID(str(order_id))
     async with pool().acquire() as conn:
@@ -4524,7 +4523,8 @@ async def list_x_views_admin_orders(*, order_filter: str, limit: int = 10, offse
 async def list_x_views_orders(telegram_id: int, limit: int = 10000) -> list[dict]:
     """Return a user's full order history for status-aware client pagination."""
     rows = await pool().fetch(
-        """SELECT id,quantity,credits,status,created_at,provider,provider_order_id,post_url,provider_response,delivery_type,delivery_state
+        """SELECT id,quantity,credits,status,created_at,provider,provider_order_id,post_url,provider_response,
+                  delivery_type,delivery_state,delivery_deadline_at
            FROM x_views_orders WHERE telegram_id=$1
            ORDER BY created_at DESC LIMIT $2""",
         int(telegram_id), max(1, min(int(limit), 10000)),

@@ -18,33 +18,54 @@ logger = logging.getLogger(__name__)
 
 POLL_INTERVAL_SECONDS = 300
 IDLE_POLL_INTERVAL_SECONDS = 300
-BATCH_INTERVAL = timedelta(minutes=90)
-FINISH_BUFFER = timedelta(minutes=45)
 MIN_BATCH_INTERVAL = timedelta(minutes=15)
 MAX_BATCHES_PER_ORDER = 480
 
 
 def _slow_drip_batch_interval_seconds(duration_seconds: int, batch_count: int) -> int:
-    """Spread planned batches across the usable delivery window."""
+    """Return the uncapped average interval across the selected delivery window."""
     duration_seconds = max(7200, int(duration_seconds))
     batch_count = max(1, int(batch_count))
-    finish_window = max(0, duration_seconds - int(FINISH_BUFFER.total_seconds()))
     if batch_count <= 1:
-        return int(BATCH_INTERVAL.total_seconds())
-    interval = finish_window // (batch_count - 1)
-    return int(min(
-        BATCH_INTERVAL.total_seconds(),
-        max(MIN_BATCH_INTERVAL.total_seconds(), interval),
-    ))
+        return duration_seconds
+    return max(300, (duration_seconds - 300) // (batch_count - 1))
+
+
+def _slow_drip_batch_schedule_seconds(duration_seconds: int, batch_count: int) -> list[int]:
+    """Build randomized, persisted offsets that span the selected delivery window."""
+    duration_seconds = max(7200, int(duration_seconds))
+    batch_count = max(1, int(batch_count))
+    if batch_count == 1:
+        return [0]
+
+    interval_count = batch_count - 1
+    # The worker polls every five minutes. Keep each planned gap at least one
+    # poll cycle and target the final submission five minutes before deadline.
+    window = max(interval_count * 300, duration_seconds - 300)
+    extra = window - interval_count * 300
+    weights = [random.uniform(0.75, 1.25) for _ in range(interval_count)]
+    weight_total = sum(weights) or 1.0
+    extras = [int(extra * weight / weight_total) for weight in weights]
+    remainder = extra - sum(extras)
+    for index in range(remainder):
+        extras[index % interval_count] += 1
+
+    offsets = [0]
+    elapsed = 0
+    for index in range(interval_count):
+        elapsed += 300 + extras[index]
+        offsets.append(elapsed)
+    return offsets
 
 
 def _slow_drip_batch_plan(total_views: int, duration_seconds: int) -> list[int]:
-    """Create multiple reasonably-sized batches, even for short Slow Drip orders."""
+    """Create randomized batches with a strict 100-view minimum and exact total."""
     total_views = max(100, int(total_views))
     duration_seconds = max(7200, int(duration_seconds))
-    finish_window = max(0, duration_seconds - int(FINISH_BUFFER.total_seconds()))
-    max_batches_by_time = max(1, int(finish_window // MIN_BATCH_INTERVAL.total_seconds()) + 1)
+    max_batches_by_time = max(1, (duration_seconds - 300) // 900 + 1)
     desired_batches = max(1, (total_views + 249) // 250)
+    if total_views >= 200:
+        desired_batches = max(2, desired_batches)
     batch_count = min(
         max_batches_by_time,
         MAX_BATCHES_PER_ORDER,
@@ -53,14 +74,18 @@ def _slow_drip_batch_plan(total_views: int, duration_seconds: int) -> list[int]:
     )
     if batch_count <= 1:
         return [total_views]
+
     average = total_views / batch_count
     remaining = total_views
     plan: list[int] = []
     for index in range(batch_count - 1):
         slots_left = batch_count - index - 1
-        low = max(100, int(average * 0.75))
-        high = min(remaining - slots_left * 100, max(100, int(average * 1.25)))
-        amount = random.randint(low, high) if high >= low else max(100, remaining // (slots_left + 1))
+        low = max(100, int(average * 0.65))
+        high = min(remaining - slots_left * 100, max(100, int(average * 1.35)))
+        if high < low:
+            amount = max(100, remaining - slots_left * 100)
+        else:
+            amount = random.randint(low, high)
         plan.append(amount)
         remaining -= amount
     plan.append(remaining)
@@ -542,6 +567,18 @@ async def _process_slow_order(bot, order: dict) -> None:
     if remaining_views <= 0:
         state["remaining_views"] = 0
         state["completed_views"] = int(state.get("total_views") or order.get("quantity") or 0)
+        deadline = order.get("delivery_deadline_at")
+        if deadline and getattr(deadline, "tzinfo", None) is None:
+            deadline = deadline.replace(tzinfo=timezone.utc)
+        now = datetime.now(timezone.utc)
+        if deadline and now < deadline:
+            # Keep the order open for its selected window even if the provider
+            # confirms the final views early.
+            await repository.update_x_views_delivery_state(
+                order_id, delivery_state=state, status="processing",
+                provider_response=fresh, next_batch_at=deadline,
+            )
+            return
         await repository.update_x_views_delivery_state(
             order_id, delivery_state=state, status="completed",
             provider_response=fresh,
@@ -561,6 +598,40 @@ async def _process_slow_order(bot, order: dict) -> None:
     now = datetime.now(timezone.utc)
     if next_batch_at and getattr(next_batch_at, "tzinfo", None) is None:
         next_batch_at = next_batch_at.replace(tzinfo=timezone.utc)
+
+    # If a provider batch or worker restart made us miss a planned slot,
+    # redistribute the remaining slots over the remaining delivery window.
+    schedule = state.get("batch_schedule_seconds") or []
+    anchor_raw = state.get("batch_schedule_anchor_at") or order.get("delivery_started_at")
+    anchor = anchor_raw
+    if isinstance(anchor, str):
+        try:
+            anchor = datetime.fromisoformat(anchor.replace("Z", "+00:00"))
+        except ValueError:
+            anchor = None
+    if anchor and getattr(anchor, "tzinfo", None) is None:
+        anchor = anchor.replace(tzinfo=timezone.utc)
+    next_schedule_index = len(batches)
+    if isinstance(schedule, list) and len(schedule) > next_schedule_index and anchor:
+        scheduled = anchor + timedelta(seconds=int(schedule[next_schedule_index]))
+        if scheduled <= now and remaining_plan:
+            deadline = order.get("delivery_deadline_at")
+            if deadline and getattr(deadline, "tzinfo", None) is None:
+                deadline = deadline.replace(tzinfo=timezone.utc)
+            remaining_seconds = max(300, int((deadline - now).total_seconds()) if deadline else 300)
+            rebased = _slow_drip_batch_schedule_seconds(
+                remaining_seconds, len(remaining_plan) + 1
+            )
+            # Keep offsets indexed by the total number of batches already
+            # submitted so subsequent worker runs continue at the right slot.
+            state["batch_schedule_seconds"] = ([0] * len(batches)) + rebased[1:]
+            state["batch_schedule_anchor_at"] = now.isoformat()
+            next_batch_at = now + timedelta(
+                seconds=int(state["batch_schedule_seconds"][len(batches)])
+            )
+        else:
+            next_batch_at = scheduled
+
     if next_batch_at and now < next_batch_at:
         await repository.update_x_views_delivery_state(
             order_id, delivery_state=state, status="processing",
@@ -569,9 +640,6 @@ async def _process_slow_order(bot, order: dict) -> None:
         )
         return
 
-    finish_by = order.get("delivery_finish_by") or order.get("delivery_deadline_at")
-    if finish_by and getattr(finish_by, "tzinfo", None) is None:
-        finish_by = finish_by.replace(tzinfo=timezone.utc)
     # Submit exactly one planned segment at a time. Merging segments when a
     # provider batch finishes quickly defeats the customer's selected duration.
     batch_quantity = remaining_plan[0]
@@ -597,13 +665,27 @@ async def _process_slow_order(bot, order: dict) -> None:
     state["batches"] = batches
     state["remaining_views"] = max(0, remaining_views)
     state["last_submitted_at"] = now.isoformat()
-    interval_seconds = int(state.get("batch_interval_seconds") or _slow_drip_batch_interval_seconds(
-        int(order.get("delivery_duration_seconds") or 7200),
-        len(state.get("batch_plan") or batches),
-    ))
-    next_due = min(now + timedelta(seconds=interval_seconds), finish_by) if finish_by else now + timedelta(seconds=interval_seconds)
-    if next_due < now:
-        next_due = now
+    schedule = state.get("batch_schedule_seconds") or []
+    anchor_raw = state.get("batch_schedule_anchor_at") or order.get("delivery_started_at")
+    anchor = anchor_raw
+    if isinstance(anchor, str):
+        try:
+            anchor = datetime.fromisoformat(anchor.replace("Z", "+00:00"))
+        except ValueError:
+            anchor = None
+    if anchor and getattr(anchor, "tzinfo", None) is None:
+        anchor = anchor.replace(tzinfo=timezone.utc)
+    next_index = len(batches)
+    if anchor and isinstance(schedule, list) and len(schedule) > next_index:
+        next_due = anchor + timedelta(seconds=int(schedule[next_index]))
+    else:
+        deadline = order.get("delivery_deadline_at")
+        if deadline and getattr(deadline, "tzinfo", None) is None:
+            deadline = deadline.replace(tzinfo=timezone.utc)
+        next_due = deadline or (now + timedelta(seconds=_slow_drip_batch_interval_seconds(
+            int(order.get("delivery_duration_seconds") or 7200),
+            len(state.get("batch_plan") or batches),
+        )))
     await repository.update_x_views_delivery_state(
         order_id, delivery_state=state, status="processing",
         provider=next_provider, provider_order_id=next_provider_order_id,

@@ -86,7 +86,7 @@ from . import likes as x_likes
 from . import x_comments
 from . import repost as x_repost
 from .rss import RssError, rss_client
-from .x_views_delivery import _slow_drip_batch_interval_seconds, _slow_drip_batch_plan, _notify_failed_order
+from .x_views_delivery import _slow_drip_batch_interval_seconds, _slow_drip_batch_plan, _slow_drip_batch_schedule_seconds, _notify_failed_order
 from . import secure_config
 from .oaaketh.runtime import oaaketh_runtime
 
@@ -9733,14 +9733,30 @@ async def _x_views_order_progress(item: dict, *, refresh_provider: bool = False)
         )
     except (TypeError, ValueError, OverflowError):
         remaining = 0 if current_status == "completed" else quantity
+    slow_window_finished = True
     if delivery_type == "slow" and delivery_state:
         delivered = max(0, min(quantity, int(delivery_state.get("completed_views") or 0)))
         remaining = max(0, quantity - delivered)
+        deadline = item.get("delivery_deadline_at")
+        if isinstance(deadline, str):
+            try:
+                deadline = datetime.fromisoformat(deadline.replace("Z", "+00:00"))
+            except ValueError:
+                deadline = None
+        if deadline and getattr(deadline, "tzinfo", None) is None:
+            deadline = deadline.replace(tzinfo=timezone.utc)
+        slow_window_finished = not deadline or datetime.now(timezone.utc) >= deadline
         if not is_cancelled:
-            current_status = "completed" if remaining == 0 and delivered >= quantity else "processing"
+            current_status = (
+                "completed"
+                if remaining == 0 and delivered >= quantity and slow_window_finished
+                else "processing"
+            )
     else:
         delivered = max(0, quantity - remaining)
-    is_completed = is_cancelled or (remaining == 0 and delivered >= quantity)
+    is_completed = is_cancelled or (
+        remaining == 0 and delivered >= quantity and slow_window_finished
+    )
     return {
         "quantity": quantity,
         "credits": int(item.get("credits") or 0),
@@ -10031,6 +10047,8 @@ async def x_views_confirm(call: CallbackQuery):
         if delivery == "slow":
             started_at = datetime.now(timezone.utc)
             interval_seconds = _slow_drip_batch_interval_seconds(duration_seconds, len(batch_plan))
+            batch_schedule = _slow_drip_batch_schedule_seconds(duration_seconds, len(batch_plan))
+            schedule_anchor = order.get("delivery_started_at") or started_at
             delivery_state = {
                 "total_views": quantity,
                 "remaining_views": quantity - provider_quantity,
@@ -10038,6 +10056,8 @@ async def x_views_confirm(call: CallbackQuery):
                 "initial_batch_quantity": provider_quantity,
                 "batch_plan": batch_plan,
                 "batch_interval_seconds": interval_seconds,
+                "batch_schedule_seconds": batch_schedule,
+                "batch_schedule_anchor_at": schedule_anchor.isoformat() if hasattr(schedule_anchor, "isoformat") else str(schedule_anchor),
                 "remaining_batch_plan": batch_plan[1:],
                 "next_batch_number": 2,
                 "batches": [{
@@ -10049,7 +10069,7 @@ async def x_views_confirm(call: CallbackQuery):
             }
             await repository.update_x_views_delivery_state(
                 order_id, delivery_state=delivery_state,
-                next_batch_at=(order.get("delivery_started_at") or started_at) + timedelta(seconds=interval_seconds),
+                next_batch_at=(order.get("delivery_started_at") or started_at) + timedelta(seconds=(batch_schedule[1] if len(batch_schedule) > 1 else duration_seconds)),
                 provider_response=provider_response or {},
             )
         status_text = (
