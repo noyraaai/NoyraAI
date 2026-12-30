@@ -64,6 +64,8 @@ def _slow_drip_batch_plan(total_views: int, duration_seconds: int) -> list[int]:
     duration_seconds = max(7200, int(duration_seconds))
     max_batches_by_time = max(1, (duration_seconds - 300) // 900 + 1)
     desired_batches = max(1, (total_views + 249) // 250)
+    if total_views >= 200:
+        desired_batches = max(2, desired_batches)
     batch_count = min(
         max_batches_by_time,
         MAX_BATCHES_PER_ORDER,
