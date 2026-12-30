@@ -14,7 +14,7 @@ def test_user_dashboard_button_rows_are_grouped_as_requested():
     assert 'text="Gas", callback_data="gas:open"' in keyboard
     assert 'text="My Credits", callback_data="credits:open"' in keyboard
     assert 'text="My Plans", callback_data="user_plans:open"' in keyboard
-    assert 'text="Priority Access", callback_data="subscriber_access:open"' in keyboard
+    assert 'text="Earlier Access", callback_data="subscriber_access:open"' in keyboard
     assert 'elif has_active_subscription:' in keyboard
     assert 'text="Subscribe", callback_data="subscribe:open"' in keyboard
 
