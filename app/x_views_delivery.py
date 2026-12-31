@@ -675,7 +675,7 @@ async def _process_slow_order(bot, order: dict) -> None:
             seconds=int(state["batch_schedule_seconds"][len(batches)])
         )
         logger.warning(
-            "[X_VIEWS] Rebuilt missing/incomplete Slow Drip schedule for order %s "
+            "[X_VIEWS] Rebuilt missing/incomplete/out-of-window Slow Drip schedule for order %s "
             "(submitted_batches=%s remaining_batches=%s)",
             order_id[:8], len(batches), len(remaining_plan),
         )
