@@ -453,13 +453,13 @@ async def submit_fallback_after_cancel(order_id: str) -> bool:
                         return False
                     await conn.execute(
                         """UPDATE x_repost_orders
-                           SET status='cancelled', provider_response=$2::jsonb,
+                           SET status='fallback_pending', provider_response=$2::jsonb,
                                failure_reason=$3, updated_at=NOW()
                            WHERE id=$1""",
                         order_uuid, json.dumps({**response_data, "service_id": service_id}),
                         f"Owlet service {service_id} rejected the fallback: {str(exc)[:300]}",
                     )
-            # Continue to the next service; the next loop claims the cancelled row.
+            # Keep the order non-terminal until every eligible fallback is exhausted.
             continue
         except Exception as exc:
             logger.exception("[REPOST] Fallback submission outcome uncertain for %s", str(order_uuid)[:8])
