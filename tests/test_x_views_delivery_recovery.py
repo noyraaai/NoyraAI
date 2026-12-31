@@ -23,6 +23,86 @@ def test_slow_drip_recovery_spans_remaining_delivery_window():
     assert all(right - left >= 300 for left, right in zip(offsets, offsets[1:]))
 
 
+
+def test_recovery_schedule_respects_short_remaining_window():
+    remaining_window = 78 * 60
+    offsets = x_views_delivery._slow_drip_recovery_schedule_seconds(
+        remaining_window, 2,
+    )
+
+    assert offsets == [0, remaining_window - 300]
+
+
+def test_recovery_schedule_does_not_apply_new_order_two_hour_minimum():
+    offsets = x_views_delivery._slow_drip_recovery_schedule_seconds(
+        78 * 60, 4,
+    )
+
+    assert len(offsets) == 4
+    assert offsets[-1] <= 78 * 60 - 300
+    assert all(right - left >= 300 for left, right in zip(offsets, offsets[1:]))
+
+
+def test_valid_but_out_of_window_schedule_is_rebased(monkeypatch):
+    updates = []
+
+    async def fetch_status(provider, provider_order_id):
+        return {"status": "completed", "remains": 0}
+
+    async def update_delivery_state(order_id, **kwargs):
+        updates.append((order_id, kwargs))
+
+    async def submit_batch(*args, **kwargs):
+        raise AssertionError("A future recovered slot must not submit early")
+
+    monkeypatch.setattr(x_views_delivery, "_fetch_status", fetch_status)
+    monkeypatch.setattr(
+        x_views_delivery.repository, "update_x_views_delivery_state",
+        update_delivery_state,
+    )
+    monkeypatch.setattr(x_views_delivery, "_submit_batch", submit_batch)
+
+    now = datetime.now(timezone.utc)
+    deadline = now + timedelta(minutes=78)
+    anchor = now - timedelta(minutes=1)
+    order = {
+        "id": "out-of-window-order",
+        "status": "processing",
+        "delivery_type": "slow",
+        "provider": "rss",
+        "provider_order_id": "existing-provider-order",
+        "quantity": 1000,
+        "delivery_deadline_at": deadline,
+        "delivery_next_batch_at": anchor + timedelta(seconds=6900),
+        "delivery_state": {
+            "total_views": 1000,
+            "completed_views": 867,
+            "remaining_views": 133,
+            "remaining_batch_plan": [133],
+            "batches": [{
+                "number": 3,
+                "quantity": 301,
+                "provider": "rss",
+                "provider_order_id": "existing-provider-order",
+                "status": "completed",
+                "completed_at": (now - timedelta(minutes=2)).isoformat(),
+                "delivered_quantity": 301,
+                "undelivered_quantity": 0,
+            }],
+            "batch_schedule_seconds": [0, 0, 0, 6900],
+            "batch_schedule_anchor_at": anchor.isoformat(),
+        },
+    }
+
+    asyncio.run(x_views_delivery._process_slow_order(None, order))
+
+    assert updates
+    state = updates[-1][1]["delivery_state"]
+    next_batch_at = updates[-1][1]["next_batch_at"]
+    assert state["batch_schedule_seconds"][-1] <= 78 * 60 - 300
+    assert now < next_batch_at <= deadline - timedelta(minutes=5)
+
+
 def test_legacy_order_rebuilds_missing_schedule_without_resubmitting(monkeypatch):
     updates = []
 
