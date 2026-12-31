@@ -681,7 +681,10 @@ async def _process_slow_order(bot, order: dict) -> None:
         )
     else:
         scheduled = anchor + timedelta(seconds=int(schedule[next_schedule_index]))
-        if scheduled <= now and remaining_plan:
+        schedule_misses_deadline = bool(
+            deadline and scheduled > deadline - timedelta(minutes=5)
+        )
+        if (scheduled <= now or schedule_misses_deadline) and remaining_plan:
             overdue = not deadline or deadline <= now
             remaining_seconds = (
                 max(300, int((deadline - now).total_seconds()))
