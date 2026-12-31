@@ -139,3 +139,15 @@ def test_x_boost_buttons_use_requested_rows_and_keep_callbacks():
     assert "@Oaaketh</a><code>." in handler
     assert 'text="← X Boost", callback_data="xboost:open"' in handler
     assert 'text="My Dashboard", callback_data="user_dashboard:open"' in handler
+
+
+def test_refunded_slow_x_views_orders_stay_terminal_in_history():
+    source = (ROOT / "app" / "bot.py").read_text()
+    start = source.index("async def _x_views_order_progress(")
+    end = source.index("\n\nasync def _render_x_views_orders", start)
+    progress = source[start:end]
+
+    assert 'is_refunded = current_status == "refunded"' in progress
+    assert "if not is_cancelled and not is_refunded:" in progress
+    assert "is_completed = is_refunded or is_cancelled or (" in progress
+    assert '"Refunded" if is_refunded' in progress
