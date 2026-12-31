@@ -8608,7 +8608,7 @@ async def x_likes_manual_retry(message: Message, command: CommandObject) -> None
         return
     parts = (command.args or "").strip().split()
     if len(parts) != 1:
-        await message.answer("Usage: /xlikesretry ORDER_UUID\\nCheck The Owlet history first. Retry only when no matching order exists.")
+        await message.answer("Usage: /xlikesretry ORDER_UUID\nCheck The Owlet history first. Retry only when no matching order exists.")
         return
     try:
         order_id = str(uuid.UUID(parts[0]))
@@ -9311,6 +9311,77 @@ async def x_repost_confirm(call: CallbackQuery):
         except Exception:
             logger.exception("[X_REPOST] Could not forward manual order to Super Admin %s", admin_id)
     await call.answer("Order received. Waiting for Super Admin placement.")
+
+
+async def _x_repost_admin_orders_view(message: Message, *, admin_id: int, page: int = 0, edit: bool = False):
+    if admin_id not in get_settings().super_admin_ids:
+        if edit:
+            await message.edit_text("Super Admin access only.")
+        else:
+            await message.answer("Super Admin access only.")
+        return
+    page = max(0, int(page))
+    page_size = 5
+    orders = await x_repost.list_manual_pending_orders(limit=page_size + 1, offset=page * page_size)
+    visible = orders[:page_size]
+    if not visible and page > 0:
+        page -= 1
+        orders = await x_repost.list_manual_pending_orders(limit=page_size + 1, offset=page * page_size)
+        visible = orders[:page_size]
+    if not visible:
+        body = "<b>Pending Manual Owlet Orders</b>\n\nNo orders awaiting placement."
+        markup = InlineKeyboardMarkup(inline_keyboard=[])
+    else:
+        lines = ["<b>Pending Manual Owlet Orders</b>", f"Page {page + 1}", ""]
+        rows = []
+        for order in visible:
+            order_id = str(order["id"])
+            created = order.get("created_at")
+            created_text = created.strftime("%Y-%m-%d %H:%M UTC") if hasattr(created, "strftime") else str(created or "—")
+            post_url = str(order.get("post_url") or "")
+            lines.extend([
+                f"<b>Noyra ID:</b> <code>{html.escape(order_id)}</code>",
+                f"<b>Customer:</b> <code>{int(order['telegram_id'])}</code>",
+                f"<b>Quantity:</b> <code>{int(order['quantity']):,}</code>",
+                f"<b>Service:</b> <code>{x_repost.REPOST_SERVICE_ID}</code>",
+                f"<b>Created:</b> <code>{html.escape(created_text)}</code>",
+                f"<b>Post:</b> <a href='{html.escape(post_url, quote=True)}'>Open X post</a>" if post_url else "<b>Post:</b> —",
+                "",
+            ])
+            rows.append([InlineKeyboardButton(style="success", text=f"Place Order · {order_id[:8].upper()}", callback_data=f"xrepost:place:{order_id}")])
+        nav = []
+        if page > 0:
+            nav.append(InlineKeyboardButton(style="success", text="← Previous", callback_data=f"xrepost:admin_orders:{page - 1}"))
+        if len(orders) > page_size:
+            nav.append(InlineKeyboardButton(style="success", text="Next →", callback_data=f"xrepost:admin_orders:{page + 1}"))
+        if nav:
+            rows.append(nav)
+        markup = InlineKeyboardMarkup(inline_keyboard=rows)
+        body = "\n".join(lines).rstrip()
+    if edit:
+        await message.edit_text(body, parse_mode=ParseMode.HTML, reply_markup=markup, disable_web_page_preview=True)
+    else:
+        await message.answer(body, parse_mode=ParseMode.HTML, reply_markup=markup, disable_web_page_preview=True)
+
+
+@router.message(Command("order"))
+async def x_repost_admin_orders_command(message: Message):
+    await _x_repost_admin_orders_view(message, admin_id=int(message.from_user.id) if message.from_user else 0)
+
+
+@router.callback_query(F.data.startswith("xrepost:admin_orders:"))
+async def x_repost_admin_orders_page(call: CallbackQuery):
+    admin_id = int(call.from_user.id)
+    if admin_id not in get_settings().super_admin_ids:
+        await call.answer("Super Admin access required.", show_alert=True)
+        return
+    try:
+        page = int(call.data.rsplit(":", 1)[-1])
+    except (TypeError, ValueError):
+        await call.answer("Invalid page.", show_alert=True)
+        return
+    await _x_repost_admin_orders_view(call.message, admin_id=admin_id, page=page, edit=True)
+    await call.answer()
 
 
 @router.callback_query(F.data.startswith("xrepost:place:"))
