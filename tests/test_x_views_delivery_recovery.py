@@ -1,0 +1,88 @@
+from datetime import datetime, timedelta, timezone
+
+import pytest
+
+from app import x_views_delivery
+
+
+def test_overdue_slow_drip_recovery_uses_worker_poll_intervals():
+    offsets = x_views_delivery._slow_drip_recovery_schedule_seconds(
+        0, 4, overdue=True,
+    )
+
+    assert offsets == [0, 300, 600, 900]
+
+
+def test_slow_drip_recovery_spans_remaining_delivery_window():
+    offsets = x_views_delivery._slow_drip_recovery_schedule_seconds(
+        24 * 60 * 60, 4,
+    )
+
+    assert len(offsets) == 4
+    assert offsets[0] == 0
+    assert offsets[-1] <= 24 * 60 * 60 - 300
+    assert all(right - left >= 300 for left, right in zip(offsets, offsets[1:]))
+
+
+@pytest.mark.asyncio
+async def test_legacy_order_rebuilds_missing_schedule_without_resubmitting(monkeypatch):
+    updates = []
+
+    async def fetch_status(provider, provider_order_id):
+        assert provider == "rss"
+        assert provider_order_id == "existing-provider-order"
+        return {"status": "completed", "remains": 0}
+
+    async def update_delivery_state(order_id, **kwargs):
+        updates.append((order_id, kwargs))
+
+    async def submit_batch(*args, **kwargs):
+        raise AssertionError("Schedule recovery must not submit a provider batch")
+
+    monkeypatch.setattr(x_views_delivery, "_fetch_status", fetch_status)
+    monkeypatch.setattr(
+        x_views_delivery.repository, "update_x_views_delivery_state",
+        update_delivery_state,
+    )
+    monkeypatch.setattr(x_views_delivery, "_submit_batch", submit_batch)
+
+    now = datetime.now(timezone.utc)
+    order = {
+        "id": "legacy-order-1",
+        "status": "processing",
+        "delivery_type": "slow",
+        "provider": "rss",
+        "provider_order_id": "existing-provider-order",
+        "quantity": 300,
+        "delivery_duration_seconds": 24 * 60 * 60,
+        "delivery_started_at": now - timedelta(hours=1),
+        "delivery_deadline_at": now + timedelta(hours=23),
+        "delivery_next_batch_at": now + timedelta(hours=23),
+        "delivery_state": {
+            "total_views": 300,
+            "completed_views": 0,
+            "remaining_views": 200,
+            "batch_plan": [100, 100, 100],
+            "remaining_batch_plan": [100, 100],
+            "batches": [{
+                "number": 1,
+                "quantity": 100,
+                "provider": "rss",
+                "provider_order_id": "existing-provider-order",
+                "status": "processing",
+            }],
+            "batch_schedule_seconds": [],
+            "batch_schedule_anchor_at": None,
+        },
+    }
+
+    await x_views_delivery._process_slow_order(None, order)
+
+    assert updates
+    state = updates[-1][1]["delivery_state"]
+    assert len(state["batches"]) == 1
+    assert state["batches"][0]["provider_order_id"] == "existing-provider-order"
+    assert state["batch_schedule_anchor_at"]
+    assert len(state["batch_schedule_seconds"]) == 3
+    assert state["batch_schedule_seconds"][1] > 0
+    assert updates[-1][1]["next_batch_at"] > now
