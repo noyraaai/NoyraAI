@@ -319,7 +319,7 @@ async def _notify(bot, order: dict, *, completed: bool) -> None:
     )
 
 async def submit_fallback_after_cancel(order_id: str) -> bool:
-    """Submit the next eligible Owlet repost service after a confirmed cancellation.
+    """Submit the next eligible Owlet or RSS repost service after cancellation.
 
     A DB row lock and the submitting state ensure only one replica can claim a
     fallback. Ambiguous provider outcomes are never retried automatically.
@@ -403,7 +403,7 @@ async def submit_fallback_after_cancel(order_id: str) -> bool:
                        SET status='submitting', provider=$3,
                            provider_order_id=NULL, provider_response=$2::jsonb,
                            failure_reason=NULL, updated_at=NOW()
-                       WHERE id=$1 AND status='cancelled'""",
+                       WHERE id=$1 AND status IN ('cancelled','fallback_pending')""",
                     order_uuid, json.dumps(response_data), provider_name,
                 )
                 post_url = str(row["post_url"])
