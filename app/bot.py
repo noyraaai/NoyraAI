@@ -2475,12 +2475,12 @@ async def super_admin_x_views_panel(call: CallbackQuery):
                 ],
                 [InlineKeyboardButton(style="success",  text="Comment Analytics", callback_data="xviews_admin:comments_analytics")],
                 [
-                    InlineKeyboardButton(style="success",  text="← Back", callback_data="user_dashboard:open"),
-                    InlineKeyboardButton(style="success",  text="Total Orders", callback_data="xviews_admin:orders"),
-                ],
-                [
                     InlineKeyboardButton(style="success",  text="Regift Everyone", callback_data="xviews_admin:regift"),
                     InlineKeyboardButton(style="success",  text="Bonus Settings", callback_data="xviews_admin:settings"),
+                ],
+                [
+                    InlineKeyboardButton(style="success",  text="← Back", callback_data="user_dashboard:open"),
+                    InlineKeyboardButton(style="success",  text="Total Orders", callback_data="xviews_admin:orders"),
                 ],
             ]),
         )
