@@ -186,4 +186,7 @@ def test_x_repost_quantity_limits_are_25_to_1000_everywhere():
     assert "Enter a whole number from 25 to 1,000." in bot
     assert "Choose between 25 and 1,000 reposts." in bot
     assert 'text="25", callback_data="xrepost:quantity:25"' in bot
-    assert 'text="1,000", callback_data="xrepost:quantity:1000"' in bot
+    assert 'text="200", callback_data="xrepost:quantity:200"' in bot
+    assert 'text="250", callback_data="xrepost:quantity:250"' not in bot
+    assert 'text="500", callback_data="xrepost:quantity:500"' not in bot
+    assert 'text="1,000", callback_data="xrepost:quantity:1000"' not in bot
