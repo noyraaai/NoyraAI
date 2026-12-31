@@ -9814,9 +9814,10 @@ async def _x_views_order_progress(item: dict, *, refresh_provider: bool = False)
             pass
 
     provider_status = str(provider_data.get("status") or "").strip().lower().replace(" ", "_").replace("-", "_")
+    is_refunded = current_status == "refunded"
     is_cancelled = (
         current_status in {"cancelled", "canceled"}
-        or (current_status == "refunded" and provider_status in {"cancelled", "canceled"})
+        or provider_status in {"cancelled", "canceled"}
     )
     remains_raw = provider_data.get("remains", provider_data.get("remaining", provider_data.get("remaining_views")))
     try:
@@ -9838,7 +9839,9 @@ async def _x_views_order_progress(item: dict, *, refresh_provider: bool = False)
         if deadline and getattr(deadline, "tzinfo", None) is None:
             deadline = deadline.replace(tzinfo=timezone.utc)
         slow_window_finished = not deadline or datetime.now(timezone.utc) >= deadline
-        if not is_cancelled:
+        # Refunded orders are terminal. Do not let Slow Drip progress
+        # reconstruction turn them back into Processing.
+        if not is_cancelled and not is_refunded:
             current_status = (
                 "completed"
                 if remaining == 0 and delivered >= quantity and slow_window_finished
@@ -9846,8 +9849,14 @@ async def _x_views_order_progress(item: dict, *, refresh_provider: bool = False)
             )
     else:
         delivered = max(0, quantity - remaining)
-    is_completed = is_cancelled or (
+    is_completed = is_refunded or is_cancelled or (
         remaining == 0 and delivered >= quantity and slow_window_finished
+    )
+    display_status = (
+        "Refunded" if is_refunded
+        else "Cancelled" if is_cancelled
+        else "Completed" if is_completed
+        else "Processing"
     )
     return {
         "quantity": quantity,
@@ -9855,8 +9864,9 @@ async def _x_views_order_progress(item: dict, *, refresh_provider: bool = False)
         "delivered": delivered,
         "remaining": remaining,
         "is_cancelled": is_cancelled,
+        "is_refunded": is_refunded,
         "is_completed": is_completed,
-        "display_status": "Cancelled" if is_cancelled else ("Completed" if is_completed else "Processing"),
+        "display_status": display_status,
     }
 
 
