@@ -385,7 +385,7 @@ async def repost_delivery_worker(bot) -> None:
                         try:
                             await bot.send_message(
                                 int(admin_id),
-                                "<b>⏰ X Repost Order Reminder</b>\\n\\n"
+                                "<b>⏰ X Repost Order Reminder</b>\n\\n"
                                 f"Order: <code>{short_id}</code>\\n"
                                 f"Quantity: <code>{int(order_data['quantity']):,} reposts</code>\\n"
                                 f"Post: <a href=\"{safe_url}\">Open X post</a>\\n\\n"
