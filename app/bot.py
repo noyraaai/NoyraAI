@@ -663,6 +663,7 @@ _pending_x_bookmarks: dict[int, dict] = {}
 _pending_x_likes: dict[int, dict] = {}
 _pending_x_comments: dict[int, dict] = {}
 _pending_x_reposts: dict[int, dict] = {}
+_pending_x_repost_admin_orders: dict[int, str] = {}
 _pending_feedback: set[int] = set()
 _pending_feedback_drafts: dict[int, str] = {}
 _pending_feedback_messages: dict[int, tuple[int, int]] = {}
@@ -9123,12 +9124,12 @@ async def x_boost_premium(call: CallbackQuery):
 def _x_repost_keyboard() -> InlineKeyboardMarkup:
     return InlineKeyboardMarkup(inline_keyboard=[
         [
+            InlineKeyboardButton(style="success",  text="25", callback_data="xrepost:quantity:25"),
             InlineKeyboardButton(style="success",  text="50", callback_data="xrepost:quantity:50"),
-            InlineKeyboardButton(style="success",  text="100", callback_data="xrepost:quantity:100"),
         ],
         [
+            InlineKeyboardButton(style="success",  text="100", callback_data="xrepost:quantity:100"),
             InlineKeyboardButton(style="success",  text="200", callback_data="xrepost:quantity:200"),
-            InlineKeyboardButton(style="success",  text="500", callback_data="xrepost:quantity:500"),
         ],
         [InlineKeyboardButton(style="success",  text="Custom", callback_data="xrepost:custom")],
         [
@@ -9157,7 +9158,7 @@ async def x_repost_open(call: CallbackQuery):
     repost_rate = await x_service_credits_per_unit(int(call.from_user.id), "reposts")
     await call.message.edit_text(
         "<code>𝕏 Repost</code>\n\nChoose how many reposts you want.\n"
-        f"<code>Price: 💳 {repost_rate} credits per repost · Minimum: 50 · Maximum: 1,000</code>",
+        f"<code>Price: 💳 {repost_rate} credits per repost · Minimum: 25 · Maximum: 1,000</code>",
         parse_mode=ParseMode.HTML,
         reply_markup=_x_repost_keyboard(),
     )
@@ -9175,7 +9176,7 @@ async def x_repost_quantity(call: CallbackQuery):
         await call.answer("Invalid quantity.", show_alert=True)
         return
     if not x_repost.REPOST_MIN <= quantity <= x_repost.REPOST_MAX:
-        await call.answer("Choose between 50 and 1,000 reposts.", show_alert=True)
+        await call.answer("Choose between 25 and 1,000 reposts.", show_alert=True)
         return
     _pending_x_reposts[int(call.from_user.id)] = {
         "stage": "link", "quantity": quantity,
@@ -9202,7 +9203,7 @@ async def x_repost_custom(call: CallbackQuery):
     }
     await call.message.edit_text(
         "<code>Custom 𝕏 Reposts</code>\n\nEnter a whole-number quantity.\n"
-        "<code>Minimum: 50 · Maximum: 1,000</code>\n"
+        "<code>Minimum: 25 · Maximum: 1,000</code>\n"
         f"<code>Price: {await x_service_credits_per_unit(int(call.from_user.id), 'reposts')} credits per repost</code>.",
         parse_mode=ParseMode.HTML, reply_markup=_x_repost_cancel_keyboard(),
     )
@@ -9224,7 +9225,7 @@ async def x_repost_confirm(call: CallbackQuery):
     telegram_id = int(call.from_user.id)
     state = _pending_x_reposts.get(telegram_id) or {}
     if state.get("stage") == "maintenance":
-        await call.answer(state.get("maintenance_message") or "Repost service is temporarily under maintenance right now. Your credits and balance were unchanged.", show_alert=True)
+        await call.answer(state.get("maintenance_message") or "Repost service is temporarily under maintenance.", show_alert=True)
         return
     if state.get("stage") != "confirm":
         await call.answer("Please start a new repost order.", show_alert=True)
@@ -9236,7 +9237,6 @@ async def x_repost_confirm(call: CallbackQuery):
     quantity = int(state["quantity"])
     credits = quantity * await x_service_credits_per_unit(telegram_id, "reposts")
     order_id = str(uuid.uuid4())
-    state["stage"] = "submitting"
     try:
         reserved = await x_repost.reserve_order(
             telegram_id, order_id=order_id, post_url=str(state["url"]),
@@ -9247,19 +9247,15 @@ async def x_repost_confirm(call: CallbackQuery):
         )
     except x_repost.DuplicateActiveOrderError as exc:
         _pending_x_reposts.pop(telegram_id, None)
-        own_order = exc.owner_telegram_id == int(telegram_id)
         owner_text = (
             "Your existing X Repost order for this post is still Processing or has reposts remaining."
-            if own_order else
+            if exc.owner_telegram_id == telegram_id else
             "This post already has an X Repost order that is still Processing or has reposts remaining."
         )
         await call.message.edit_text(
-            "<code>𝕏 Repost Order Already Processing</code>\n\n"
-            + owner_text + "\n\n"
-            "Please wait until that order is completed before placing another X Repost order.\n\n"
-            "Your credits were not deducted for this attempt.",
-            parse_mode=ParseMode.HTML,
-            reply_markup=InlineKeyboardMarkup(inline_keyboard=[]),
+            "<code>𝕏 Repost Order Already Processing</code>\\n\\n" + owner_text
+            + "\\n\\nPlease wait until that order is completed. Your credits were not deducted.",
+            parse_mode=ParseMode.HTML, reply_markup=InlineKeyboardMarkup(inline_keyboard=[]),
         )
         await call.answer("Existing X Repost order is still active.")
         return
@@ -9273,190 +9269,117 @@ async def x_repost_confirm(call: CallbackQuery):
         await call.answer("Insufficient purchased credits. Please top up and try again.", show_alert=True)
         return
 
+    await x_repost.update_order(order_id, status="pending", provider_response={"service_id": x_repost.REPOST_SERVICE_ID, "manual_admin_order": True})
     _pending_x_reposts.pop(telegram_id, None)
-    await call.message.edit_text(
-        "<code>Submitting your 𝕏 Repost order…</code>\n\n"
-        f"<code>Quantity: {quantity:,}</code>\n<code>Credits reserved: {credits:,}</code>",
-        parse_mode=ParseMode.HTML,
+    submitted_body = (
+        "<code>𝕏 Repost Order Received</code>\\n\\n"
+        "Your order has been received and is waiting for processing.\\n\\n"
+        f"<code>Post:</code> <a href='{html.escape(str(state['url']), quote=True)}'>Open 𝕏 post</a>\\n"
+        f"<code>Order ID: {order_id[:8].upper()}</code>\\n"
+        f"<code>Quantity: {quantity:,} reposts</code>\\n"
+        f"<code>Credits reserved: 💳 {credits:,}</code>\\n\\n"
+        "<code>Order Status: Pending</code>"
     )
-    await call.answer("Submitting order…")
-    try:
-        response = await the_owlet_client.add_order(
-            x_repost.REPOST_SERVICE_ID, str(state["url"]), quantity,
-        )
-        payload = response if isinstance(response, dict) else {"response": str(response)[:500]}
-        provider_id = str(payload.get("order") or payload.get("order_id") or "").strip()
-        if not provider_id:
-            await x_repost.update_order(
-                order_id, status="checking", provider_response=payload,
-                failure_reason="The Owlet did not return an order ID; manual reconciliation required.",
-            )
-            for admin_id in get_settings().super_admin_ids:
-                try:
-                    await call.bot.send_message(
-                        int(admin_id),
-                        "<b>𝕏 Repost order needs manual provider verification</b>\n\n"
-                        f"Order: <code>{order_id[:8].upper()}</code>\n"
-                        f"Customer ID: <code>{telegram_id}</code>\n"
-                        "The Owlet did not return an order ID. Credits remain reserved; do not submit a replacement.",
-                        parse_mode=ParseMode.HTML,
-                    )
-                except Exception:
-                    logger.exception("[X_REPOST] Could not alert Super Admin %s", admin_id)
-            await call.message.answer(
-                "<b>Order received for verification.</b>\n\n"
-                "The provider did not return an order ID. Your credits remain reserved while we verify the submission. "
-                "Please do not submit the same order again. Support has been notified.",
-                parse_mode=ParseMode.HTML,
-            )
-            return
-        await x_repost.update_order(
-            order_id, status="processing", provider_order_id=provider_id,
-            provider_response=payload,
-        )
-        await _notify_super_admin_new_order(
-            call.bot, username=call.from_user.username, service="𝕏 Repost",
-            order_id=order_id, post_url=str(state["url"]), quantity=quantity,
-            unit="reposts", credits=credits,
-        )
-        submitted_body = (
-            "<code>𝕏 Repost Order Submitted</code>\n\n"
-            "Your order has been successfully submitted!\n\n"
-            f"<code>Post:</code> <a href='{html.escape(str(state['url']), quote=True)}'>Open 𝕏 post</a>\n"
-            f"<code>Order ID: {html.escape(order_id[:8].upper())}</code>\n\n"
-            f"<code>Quantity: {quantity:,} reposts</code>\n"
-            f"<code>Credits used: 💳 {credits:,} credits</code>\n\n"
-            "<code>Order Status: Processing</code>\n\n"
-            "<code>You can place another order for same link when this Completed.</code>"
-        )
-        order_keyboard = InlineKeyboardMarkup(inline_keyboard=[[
-            InlineKeyboardButton(style="success",  text="My Dashboard", callback_data="user_dashboard:open"),
-            InlineKeyboardButton(style="success",  text="My Orders", callback_data="xrepost:orders"),
-        ]])
+    customer_keyboard = InlineKeyboardMarkup(inline_keyboard=[[
+        InlineKeyboardButton(style="success", text="My Dashboard", callback_data="user_dashboard:open"),
+        InlineKeyboardButton(style="success", text="My Orders", callback_data="xrepost:orders"),
+    ]])
+    await call.message.edit_text(
+        submitted_body, parse_mode=ParseMode.HTML, reply_markup=customer_keyboard,
+        disable_web_page_preview=True,
+    )
+
+    admin_keyboard = InlineKeyboardMarkup(inline_keyboard=[[
+        InlineKeyboardButton(style="success", text="Place Order", callback_data=f"xrepost:place:{order_id}")
+    ]])
+    admin_text = (
+        "<b>🛒 New X Repost Order — Manual Placement</b>\\n\\n"
+        f"<b>Customer:</b> <code>{telegram_id}</code> (@{html.escape(call.from_user.username or 'Not set')})\\n"
+        f"<b>Noyra Order ID:</b> <code>{order_id}</code>\\n"
+        f"<b>Post:</b> <a href='{html.escape(str(state['url']), quote=True)}'>Open X post</a>\\n"
+        f"<b>Quantity:</b> <code>{quantity:,} reposts</code>\\n"
+        f"<b>Credits:</b> <code>{credits:,}</code>\\n"
+        f"<b>Owlet Service ID:</b> <code>{x_repost.REPOST_SERVICE_ID}</code>\\n"
+        "<b>Status:</b> <code>Awaiting Super Admin placement</code>"
+    )
+    for admin_id in sorted(get_settings().super_admin_ids):
         try:
-            await call.message.edit_text(
-                submitted_body, parse_mode=ParseMode.HTML, reply_markup=order_keyboard,
-                disable_web_page_preview=True,
+            await call.bot.send_message(
+                int(admin_id), admin_text, parse_mode=ParseMode.HTML,
+                reply_markup=admin_keyboard, disable_web_page_preview=True,
             )
         except Exception:
-            logger.exception("[REPOST] Could not edit original submitted-order message; sending fallback")
-            try:
-                await call.bot.send_message(
-                    telegram_id, submitted_body, parse_mode=ParseMode.HTML,
-                    reply_markup=order_keyboard, disable_web_page_preview=True,
-                )
-            except Exception:
-                logger.exception("[REPOST] Could not send submitted-order fallback")
-    except TheOwletError as exc:
-        if exc.uncertain:
-            await x_repost.update_order(
-                order_id, status="checking",
-                provider_response={"submission":"uncertain","message":str(exc)[:300]},
-                failure_reason="The Owlet submission outcome is uncertain; manual reconciliation required.",
-            )
-            for admin_id in get_settings().super_admin_ids:
-                try:
-                    await call.bot.send_message(
-                        int(admin_id),
-                        "<b>𝕏 Repost submission needs verification</b>\n\n"
-                        f"Order: <code>{order_id[:8].upper()}</code>\nCustomer ID: <code>{telegram_id}</code>\n"
-                        f"Reason: {html.escape(str(exc)[:400])}\n\nCredits remain reserved to prevent a duplicate order.",
-                        parse_mode=ParseMode.HTML,
-                    )
-                except Exception:
-                    logger.exception("[X_REPOST] Could not alert Super Admin %s", admin_id)
-            await call.message.answer(
-                "<b>Submission is being verified.</b>\n\n"
-                "The provider connection ended before confirmation. Your credits remain reserved to prevent a duplicate charge. "
-                "Please do not place this order again; support will verify its status.",
-                parse_mode=ParseMode.HTML,
-            )
-        else:
-            await x_repost.update_order(
-                order_id, status="failed",
-                provider_response={"error":str(exc)[:300]}, failure_reason=str(exc)[:300],
-            )
-            refunded = await x_repost.refund_order(order_id, reason=str(exc))
-            if refunded:
-                state["stage"] = "maintenance"
-                state["maintenance_message"] = "Repost service is temporarily under maintenance right now. Your credits and balance were unchanged."
-                _pending_x_reposts[telegram_id] = state
-                try:
-                    await call.message.edit_text(
-                        "<code>Repost service is temporarily under maintenance right now. Your credits and balance were unchanged.</code>",
-                        parse_mode=ParseMode.HTML,
-                        reply_markup=InlineKeyboardMarkup(inline_keyboard=[[
-                            InlineKeyboardButton(style="success",  text="Check Again", callback_data="xrepost:confirm")
-                        ]]),
-                    )
-                except Exception:
-                    logger.exception("[REPOST] Could not restore maintenance message")
-                await call.answer("Repost service is temporarily under maintenance right now. Your credits and balance were unchanged.", show_alert=True)
-                return
-            if refunded:
-                failure_body = (
-                    "<code>𝕏 Repost Order Failed</code>\n\n"
-                    "Unfortunately, your repost order could not be completed.\n\n"
-                    f"<code>Order ID: {order_id[:8].upper()}</code>\n"
-                    f"<code>Quantity: {quantity:,} reposts</code>\n"
-                    f"<code>Order cost: 💳 {credits:,} credits</code>\n\n"
-                    f"<code>💳 {credits:,} credits refunded</code>\n"
-                    "Your credits have been returned to your balance."
-                )
-            else:
-                failure_body = (
-                    "<code>𝕏 Repost Refund Update</code>\n\n"
-                    "Your order failed, but we couldn't automatically confirm the refund.\n\n"
-                    f"<code>Order ID: {order_id[:8].upper()}</code>\n"
-                    f"<code>Refund amount: 💳 {credits:,} credits</code>\n\n"
-                    "<code>Under review</code>\n"
-                    "Our team has been notified. Your refund is being reviewed. Please contact support if needed."
-                )
-            failure_keyboard = InlineKeyboardMarkup(inline_keyboard=[[
-                InlineKeyboardButton(style="success",  text="My Dashboard", callback_data="user_dashboard:open"),
-                InlineKeyboardButton(style="success",  text="My Orders", callback_data="xrepost:orders"),
-            ]])
-            try:
-                await call.message.edit_text(
-                    failure_body, parse_mode=ParseMode.HTML, reply_markup=failure_keyboard,
-                    disable_web_page_preview=True,
-                )
-            except Exception:
-                logger.exception("[REPOST] Could not edit original failed-order message; sending fallback")
-                try:
-                    await call.bot.send_message(
-                        telegram_id, failure_body, parse_mode=ParseMode.HTML,
-                        reply_markup=failure_keyboard, disable_web_page_preview=True,
-                    )
-                except Exception:
-                    logger.exception("[REPOST] Could not send failed-order fallback")
-            await x_repost.mark_failure_notified(order_id)
+            logger.exception("[X_REPOST] Could not forward manual order to Super Admin %s", admin_id)
+    await call.answer("Order received. Waiting for Super Admin placement.")
+
+
+@router.callback_query(F.data.startswith("xrepost:place:"))
+async def x_repost_admin_place_order(call: CallbackQuery):
+    admin_id = int(call.from_user.id)
+    if admin_id not in get_settings().super_admin_ids:
+        await call.answer("Super Admin access required.", show_alert=True)
+        return
+    order_id = call.data.split(":", 2)[2]
+    order = await x_repost.get_order(order_id)
+    if not order or str(order.get("status")) != "pending" or order.get("provider_order_id"):
+        await call.answer("This order is no longer waiting for placement.", show_alert=True)
+        return
+    _pending_x_repost_admin_orders[admin_id] = order_id
+    await call.message.answer(
+        "<b>Enter both Owlet order identifiers in ONE message.</b>\\n\\n"
+        "Line 1: Owlet Reference ID (alphanumeric)\\n"
+        "Line 2: Owlet API Order Number (numeric)\\n\\n"
+        "Example:\\n<code>BCA7D26C</code>\\n<code>5714169</code>\\n\\n"
+        "Place the order in Owlet using service ID "
+        f"<code>{x_repost.REPOST_SERVICE_ID}</code> first, then send the two IDs.\\n"
+        "Send /cancel to stop.",
+        parse_mode=ParseMode.HTML,
+    )
+    await call.answer("Send the two Owlet IDs in one message.")
+
+
+async def _x_repost_admin_capture_input(message: Message) -> bool:
+    if not message.from_user or not message.text:
+        return False
+    admin_id = int(message.from_user.id)
+    order_id = _pending_x_repost_admin_orders.get(admin_id)
+    if not order_id:
+        return False
+    raw = message.text.strip()
+    if raw.lower() in {"/cancel", "cancel"}:
+        _pending_x_repost_admin_orders.pop(admin_id, None)
+        await message.answer("Manual Owlet order entry cancelled. The order remains pending.")
+        return True
+    parts = raw.split()
+    if len(parts) != 2:
+        await message.answer("Send exactly two lines: Owlet Reference ID, then numeric API Order Number.")
+        return True
+    reference, api_id = parts
+    if not reference.isalnum() or not api_id.isdigit():
+        await message.answer("Invalid IDs. Reference must be alphanumeric; API Order Number must be numeric.")
+        return True
+    try:
+        attached = await x_repost.attach_manual_provider_ids(
+            order_id, owlet_reference_id=reference, api_order_id=api_id, admin_id=admin_id,
+        )
     except Exception:
-        logger.exception("[X_REPOST] Unexpected submission error for order %s", order_id[:8])
-        await x_repost.update_order(
-            order_id, status="checking",
-            provider_response={"submission":"unexpected_error"},
-            failure_reason="Unexpected submission error; manual reconciliation required.",
-        )
-        for admin_id in get_settings().super_admin_ids:
-            try:
-                await call.bot.send_message(
-                    int(admin_id),
-                    "<b>𝕏 Repost order needs manual verification</b>\n\n"
-                    f"Order: <code>{order_id[:8].upper()}</code>\nCustomer ID: <code>{telegram_id}</code>\n"
-                    "An unexpected error occurred. Credits remain reserved; do not submit a replacement.",
-                    parse_mode=ParseMode.HTML,
-                )
-            except Exception:
-                logger.exception("[X_REPOST] Could not alert Super Admin %s", admin_id)
-        await call.message.answer(
-            "<b>Order status needs verification.</b>\n\n"
-            "Your credits remain reserved. Please do not retry the same order while we check with the provider.",
-            parse_mode=ParseMode.HTML,
-        )
-
-
-
+        logger.exception("[X_REPOST] Could not attach manual Owlet IDs for %s", order_id[:8])
+        await message.answer("Could not save those IDs. Please check and try again.")
+        return True
+    if not attached:
+        _pending_x_repost_admin_orders.pop(admin_id, None)
+        await message.answer("This order is no longer awaiting placement. No changes were made.")
+        return True
+    _pending_x_repost_admin_orders.pop(admin_id, None)
+    await message.answer(
+        "<b>Owlet order linked successfully.</b>\\n\\n"
+        f"Noyra Order: <code>{order_id[:8].upper()}</code>\\n"
+        f"Owlet Reference: <code>{html.escape(reference)}</code>\\n"
+        f"API Order Number: <code>{api_id}</code>\\n\\n"
+        "Noyra will now monitor the API Order Number and notify the customer when the order finishes.",
+        parse_mode=ParseMode.HTML,
+    )
+    return True
 
 
 async def _x_repost_capture_input(message: Message) -> bool:
@@ -21227,6 +21150,9 @@ async def generate_from_text(
             return
 
     if not is_reader_event and message.text and await _x_comment_capture_input(message):
+        return
+
+    if not is_reader_event and message.text and await _x_repost_admin_capture_input(message):
         return
 
     if not is_reader_event and message.text and await _x_repost_capture_input(message):
