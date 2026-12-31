@@ -318,13 +318,168 @@ async def _notify(bot, order: dict, *, completed: bool) -> None:
            WHERE id=$1 AND failure_notified_at IS NULL""", uuid.UUID(order_id)
     )
 
+async def submit_fallback_after_cancel(order_id: str) -> bool:
+    """Submit the next eligible Owlet repost service after a confirmed cancellation.
+
+    A DB row lock and the submitting state ensure only one replica can claim a
+    fallback. Ambiguous provider outcomes are never retried automatically.
+    """
+    order_uuid = uuid.UUID(str(order_id))
+    fallback_services = (
+        (6227, 10, 10000),
+        (22961, 100, 10000),
+    )
+
+    while True:
+        async with pool().acquire() as conn:
+            async with conn.transaction():
+                row = await conn.fetchrow(
+                    "SELECT * FROM x_repost_orders WHERE id=$1 FOR UPDATE",
+                    order_uuid,
+                )
+                if not row or str(row["status"]).lower() not in {"cancelled", "fallback_pending"}:
+                    return False
+                raw_response = row["provider_response"] or {}
+                if isinstance(raw_response, str):
+                    try:
+                        raw_response = json.loads(raw_response)
+                    except (TypeError, ValueError):
+                        raw_response = {}
+                response_data = dict(raw_response) if isinstance(raw_response, dict) else {}
+                history = list(response_data.get("fallback_history") or [])
+                current_service = int(response_data.get("service_id") or (
+                    REPOST_SERVICE_ID if str(row["provider"] or "").lower() == "the_owlet" else 0
+                ))
+                attempted = {
+                    int(item.get("service_id"))
+                    for item in history
+                    if isinstance(item, dict) and str(item.get("service_id", "")).isdigit()
+                }
+                if current_service:
+                    attempted.add(current_service)
+                    if not any(
+                        isinstance(item, dict) and int(item.get("service_id") or 0) == current_service
+                        for item in history
+                    ):
+                        history.append({
+                            "service_id": current_service,
+                            "provider_order_id": str(row["provider_order_id"] or ""),
+                            "status": "cancelled",
+                        })
+
+                quantity = int(row["quantity"])
+                next_service = next(
+                    (
+                        (service_id, minimum, maximum)
+                        for service_id, minimum, maximum in fallback_services
+                        if service_id not in attempted and minimum <= quantity <= maximum
+                    ),
+                    None,
+                )
+                if next_service is None:
+                    response_data["fallback_history"] = history
+                    response_data["fallback_exhausted"] = True
+                    await conn.execute(
+                        """UPDATE x_repost_orders
+                           SET status='cancelled', provider_response=$2::jsonb,
+                               failure_reason='All eligible Owlet repost services were cancelled or unavailable.',
+                               updated_at=NOW()
+                           WHERE id=$1 AND status IN ('cancelled','fallback_pending')""",
+                        order_uuid, json.dumps(response_data),
+                    )
+                    return False
+
+                service_id, minimum, maximum = next_service
+                history.append({
+                    "service_id": service_id,
+                    "status": "submitting",
+                    "minimum": minimum,
+                    "maximum": maximum,
+                })
+                response_data["fallback_history"] = history
+                response_data["service_id"] = service_id
+                await conn.execute(
+                    """UPDATE x_repost_orders
+                       SET status='submitting', provider='the_owlet',
+                           provider_order_id=NULL, provider_response=$2::jsonb,
+                           failure_reason=NULL, updated_at=NOW()
+                       WHERE id=$1 AND status='cancelled'""",
+                    order_uuid, json.dumps(response_data),
+                )
+                post_url = str(row["post_url"])
+                quantity = int(row["quantity"])
+
+        try:
+            response = await the_owlet_client.add_order(service_id, post_url, quantity)
+            payload = response if isinstance(response, dict) else {"response": str(response)[:500]}
+            provider_id = str(payload.get("order") or payload.get("order_id") or "").strip()
+            if not provider_id:
+                response_data["fallback_history"] = history
+                response_data["fallback_history"][-1]["status"] = "checking"
+                response_data["fallback_history"][-1]["response"] = payload
+                await update_order(
+                    str(order_uuid), status="checking", provider_response=response_data,
+                    failure_reason=f"Owlet service {service_id} returned no order ID; manual verification required.",
+                )
+                return False
+
+            response_data["fallback_history"][-1]["status"] = "processing"
+            response_data["fallback_history"][-1]["provider_order_id"] = provider_id
+            response_data["fallback_history"][-1]["response"] = payload
+            await update_order(
+                str(order_uuid), status="processing", provider_order_id=provider_id,
+                provider_response={**payload, "service_id": service_id, "fallback_history": history},
+            )
+            logger.info("[REPOST] Order %s moved to Owlet fallback service %s (provider order %s)",
+                        str(order_uuid)[:8], service_id, provider_id)
+            return True
+        except TheOwletError as exc:
+            if exc.uncertain:
+                response_data["fallback_history"][-1]["status"] = "checking"
+                response_data["fallback_history"][-1]["error"] = str(exc)[:300]
+                await update_order(
+                    str(order_uuid), status="checking", provider_response=response_data,
+                    failure_reason=f"Owlet service {service_id} submission outcome is uncertain; manual verification required.",
+                )
+                return False
+            response_data["fallback_history"][-1]["status"] = "rejected"
+            response_data["fallback_history"][-1]["error"] = str(exc)[:300]
+            async with pool().acquire() as conn:
+                async with conn.transaction():
+                    row = await conn.fetchrow(
+                        "SELECT status FROM x_repost_orders WHERE id=$1 FOR UPDATE", order_uuid
+                    )
+                    if not row or str(row["status"]).lower() != "submitting":
+                        return False
+                    await conn.execute(
+                        """UPDATE x_repost_orders
+                           SET status='cancelled', provider_response=$2::jsonb,
+                               failure_reason=$3, updated_at=NOW()
+                           WHERE id=$1""",
+                        order_uuid, json.dumps({**response_data, "service_id": service_id}),
+                        f"Owlet service {service_id} rejected the fallback: {str(exc)[:300]}",
+                    )
+            # Continue to the next service; the next loop claims the cancelled row.
+            continue
+        except Exception as exc:
+            logger.exception("[REPOST] Fallback submission outcome uncertain for %s", str(order_uuid)[:8])
+            response_data["fallback_history"][-1]["status"] = "checking"
+            response_data["fallback_history"][-1]["error"] = str(exc)[:300]
+            await update_order(
+                str(order_uuid), status="checking", provider_response=response_data,
+                failure_reason=f"Owlet service {service_id} submission outcome is uncertain; manual verification required.",
+            )
+            return False
+
+
 async def repost_delivery_worker(bot) -> None:
     while True:
         has_work = False
         try:
             rows = await pool().fetch(
                 """SELECT * FROM x_repost_orders
-                   WHERE (status IN ('processing','pending','in_progress','partial')
+                   WHERE status='fallback_pending'
+                      OR (status IN ('processing','pending','in_progress','partial')
                           AND provider_order_id IS NOT NULL
                           AND updated_at<NOW()-INTERVAL '45 seconds')
                       OR (status IN ('failed','rejected','cancelled','refunded')
@@ -337,6 +492,9 @@ async def repost_delivery_worker(bot) -> None:
                 order = dict(raw)
                 order_id = str(order["id"])
                 status = str(order["status"]).lower()
+                if status == "fallback_pending":
+                    await submit_fallback_after_cancel(order_id)
+                    continue
                 if status in {"failed", "rejected", "cancelled", "refunded"}:
                     try:
                         await _notify(bot, order, completed=False)
@@ -366,10 +524,31 @@ async def repost_delivery_worker(bot) -> None:
                                   "finished": "completed", "canceled": "cancelled", "in_process": "processing",
                                   "inprogress": "in_progress"}.get(raw_status, raw_status)
                     if normalized in {"completed", "processing", "pending", "in_progress", "partial", "failed", "rejected", "cancelled"}:
+                        previous_response = order.get("provider_response") or {}
+                        if isinstance(previous_response, str):
+                            try:
+                                previous_response = json.loads(previous_response)
+                            except (TypeError, ValueError):
+                                previous_response = {}
+                        if not isinstance(previous_response, dict):
+                            previous_response = {}
+                        next_status = (
+                            "fallback_pending"
+                            if normalized == "cancelled" and provider == "the_owlet"
+                            else normalized
+                        )
                         await update_order(
-                            order_id, status=normalized, provider_response=response,
+                            order_id, status=next_status,
+                            provider_response={
+                                **response,
+                                "service_id": int(previous_response.get("service_id") or REPOST_SERVICE_ID),
+                                **({"fallback_history": previous_response.get("fallback_history", [])}
+                                   if previous_response.get("fallback_history") else {}),
+                            },
                             failure_reason=(f"Provider status: {normalized}" if normalized in {"failed", "rejected", "cancelled"} else None),
                         )
+                        if next_status == "fallback_pending":
+                            await submit_fallback_after_cancel(order_id)
                 except (RssError, TheOwletError):
                     logger.info("[REPOST] Provider status check unavailable for %s", order_id[:8])
         except asyncio.CancelledError:
