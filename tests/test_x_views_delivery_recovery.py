@@ -1,3 +1,4 @@
+import asyncio
 from datetime import datetime, timedelta, timezone
 
 import pytest
@@ -24,8 +25,7 @@ def test_slow_drip_recovery_spans_remaining_delivery_window():
     assert all(right - left >= 300 for left, right in zip(offsets, offsets[1:]))
 
 
-@pytest.mark.asyncio
-async def test_legacy_order_rebuilds_missing_schedule_without_resubmitting(monkeypatch):
+def test_legacy_order_rebuilds_missing_schedule_without_resubmitting(monkeypatch):
     updates = []
 
     async def fetch_status(provider, provider_order_id):
@@ -76,7 +76,7 @@ async def test_legacy_order_rebuilds_missing_schedule_without_resubmitting(monke
         },
     }
 
-    await x_views_delivery._process_slow_order(None, order)
+    asyncio.run(x_views_delivery._process_slow_order(None, order))
 
     assert updates
     state = updates[-1][1]["delivery_state"]
