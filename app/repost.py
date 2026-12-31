@@ -337,7 +337,7 @@ async def submit_fallback_after_cancel(order_id: str) -> bool:
                     "SELECT * FROM x_repost_orders WHERE id=$1 FOR UPDATE",
                     order_uuid,
                 )
-                if not row or str(row["status"]).lower() != "cancelled":
+                if not row or str(row["status"]).lower() not in {"cancelled", "fallback_pending"}:
                     return False
                 raw_response = row["provider_response"] or {}
                 if isinstance(raw_response, str):
@@ -478,7 +478,8 @@ async def repost_delivery_worker(bot) -> None:
         try:
             rows = await pool().fetch(
                 """SELECT * FROM x_repost_orders
-                   WHERE (status IN ('processing','pending','in_progress','partial')
+                   WHERE status='fallback_pending'
+                      OR (status IN ('processing','pending','in_progress','partial')
                           AND provider_order_id IS NOT NULL
                           AND updated_at<NOW()-INTERVAL '45 seconds')
                       OR (status IN ('failed','rejected','cancelled','refunded')
@@ -491,6 +492,9 @@ async def repost_delivery_worker(bot) -> None:
                 order = dict(raw)
                 order_id = str(order["id"])
                 status = str(order["status"]).lower()
+                if status == "fallback_pending":
+                    await submit_fallback_after_cancel(order_id)
+                    continue
                 if status in {"failed", "rejected", "cancelled", "refunded"}:
                     try:
                         await _notify(bot, order, completed=False)
@@ -528,8 +532,13 @@ async def repost_delivery_worker(bot) -> None:
                                 previous_response = {}
                         if not isinstance(previous_response, dict):
                             previous_response = {}
+                        next_status = (
+                            "fallback_pending"
+                            if normalized == "cancelled" and provider == "the_owlet"
+                            else normalized
+                        )
                         await update_order(
-                            order_id, status=normalized,
+                            order_id, status=next_status,
                             provider_response={
                                 **response,
                                 "service_id": int(previous_response.get("service_id") or REPOST_SERVICE_ID),
@@ -538,7 +547,7 @@ async def repost_delivery_worker(bot) -> None:
                             },
                             failure_reason=(f"Provider status: {normalized}" if normalized in {"failed", "rejected", "cancelled"} else None),
                         )
-                        if normalized == "cancelled" and provider == "the_owlet":
+                        if next_status == "fallback_pending":
                             await submit_fallback_after_cancel(order_id)
                 except (RssError, TheOwletError):
                     logger.info("[REPOST] Provider status check unavailable for %s", order_id[:8])
