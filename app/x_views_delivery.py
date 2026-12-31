@@ -61,13 +61,36 @@ def _slow_drip_batch_schedule_seconds(duration_seconds: int, batch_count: int) -
 def _slow_drip_recovery_schedule_seconds(
     duration_seconds: int, batch_count: int, *, overdue: bool = False,
 ) -> list[int]:
-    """Build offsets for remaining batches, accelerating only overdue orders."""
+    """Build recovery offsets within the actual remaining delivery window."""
     batch_count = max(1, int(batch_count))
     if overdue:
         # The original delivery window has elapsed. Resume one batch per poll
         # cycle rather than adding another artificial two-hour wait.
         return [index * 300 for index in range(batch_count)]
-    return _slow_drip_batch_schedule_seconds(duration_seconds, batch_count)
+
+    # Unlike a new order, a recovering order may have less than two hours left.
+    # Do not use _slow_drip_batch_schedule_seconds here: its two-hour minimum
+    # can push the final recovered batch beyond this order's actual deadline.
+    duration_seconds = max(0, int(duration_seconds))
+    if batch_count == 1:
+        return [0]
+
+    interval_count = batch_count - 1
+    window = max(interval_count * 300, duration_seconds - 300)
+    extra = window - interval_count * 300
+    weights = [random.uniform(0.75, 1.25) for _ in range(interval_count)]
+    weight_total = sum(weights) or 1.0
+    extras = [int(extra * weight / weight_total) for weight in weights]
+    remainder = extra - sum(extras)
+    for index in range(remainder):
+        extras[index % interval_count] += 1
+
+    offsets = [0]
+    elapsed = 0
+    for index in range(interval_count):
+        elapsed += 300 + extras[index]
+        offsets.append(elapsed)
+    return offsets
 
 
 def _slow_drip_batch_plan(total_views: int, duration_seconds: int) -> list[int]:
