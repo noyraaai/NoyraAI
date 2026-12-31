@@ -520,14 +520,21 @@ async def repost_delivery_worker(bot) -> None:
                                   "finished": "completed", "canceled": "cancelled", "in_process": "processing",
                                   "inprogress": "in_progress"}.get(raw_status, raw_status)
                     if normalized in {"completed", "processing", "pending", "in_progress", "partial", "failed", "rejected", "cancelled"}:
+                        previous_response = order.get("provider_response") or {}
+                        if isinstance(previous_response, str):
+                            try:
+                                previous_response = json.loads(previous_response)
+                            except (TypeError, ValueError):
+                                previous_response = {}
+                        if not isinstance(previous_response, dict):
+                            previous_response = {}
                         await update_order(
                             order_id, status=normalized,
                             provider_response={
                                 **response,
-                                "service_id": int(order.get("provider_response", {}).get("service_id") or REPOST_SERVICE_ID)
-                                if isinstance(order.get("provider_response"), dict) else REPOST_SERVICE_ID,
-                                **({"fallback_history": order.get("provider_response", {}).get("fallback_history", [])}
-                                   if isinstance(order.get("provider_response"), dict) else {}),
+                                "service_id": int(previous_response.get("service_id") or REPOST_SERVICE_ID),
+                                **({"fallback_history": previous_response.get("fallback_history", [])}
+                                   if previous_response.get("fallback_history") else {}),
                             },
                             failure_reason=(f"Provider status: {normalized}" if normalized in {"failed", "rejected", "cancelled"} else None),
                         )
