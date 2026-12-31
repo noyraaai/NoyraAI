@@ -612,13 +612,47 @@ async def _process_slow_order(bot, order: dict) -> None:
     if anchor and getattr(anchor, "tzinfo", None) is None:
         anchor = anchor.replace(tzinfo=timezone.utc)
     next_schedule_index = len(batches)
-    if isinstance(schedule, list) and len(schedule) > next_schedule_index and anchor:
+    schedule_is_valid = (
+        isinstance(schedule, list)
+        and len(schedule) > next_schedule_index
+        and anchor is not None
+    )
+    deadline = order.get("delivery_deadline_at")
+    if deadline and getattr(deadline, "tzinfo", None) is None:
+        deadline = deadline.replace(tzinfo=timezone.utc)
+
+    if not schedule_is_valid:
+        # Orders created before persisted randomized schedules were introduced
+        # have no usable offsets. Never fall back to the final deadline here:
+        # rebuild offsets for the remaining batches and persist them so every
+        # worker replica resumes the same idempotent schedule.
+        if deadline and deadline > now:
+            remaining_seconds = max(300, int((deadline - now).total_seconds()))
+        else:
+            # An overdue order cannot be spread across an elapsed window.
+            # Give each remaining segment one worker poll cycle instead.
+            remaining_seconds = max(7200, (len(remaining_plan) + 1) * 300 + 300)
+        rebased = _slow_drip_batch_schedule_seconds(
+            remaining_seconds, len(remaining_plan) + 1
+        )
+        state["batch_schedule_seconds"] = ([0] * len(batches)) + rebased[1:]
+        state["batch_schedule_anchor_at"] = now.isoformat()
+        next_batch_at = now + timedelta(
+            seconds=int(state["batch_schedule_seconds"][len(batches)])
+        )
+        logger.warning(
+            "[X_VIEWS] Rebuilt missing/incomplete Slow Drip schedule for order %s "
+            "(submitted_batches=%s remaining_batches=%s)",
+            order_id[:8], len(batches), len(remaining_plan),
+        )
+    else:
         scheduled = anchor + timedelta(seconds=int(schedule[next_schedule_index]))
         if scheduled <= now and remaining_plan:
-            deadline = order.get("delivery_deadline_at")
-            if deadline and getattr(deadline, "tzinfo", None) is None:
-                deadline = deadline.replace(tzinfo=timezone.utc)
-            remaining_seconds = max(300, int((deadline - now).total_seconds()) if deadline else 300)
+            remaining_seconds = (
+                max(300, int((deadline - now).total_seconds()))
+                if deadline and deadline > now
+                else max(7200, (len(remaining_plan) + 1) * 300 + 300)
+            )
             rebased = _slow_drip_batch_schedule_seconds(
                 remaining_seconds, len(remaining_plan) + 1
             )
