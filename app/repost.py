@@ -384,7 +384,7 @@ async def submit_fallback_after_cancel(order_id: str) -> bool:
                            SET status='cancelled', provider_response=$2::jsonb,
                                failure_reason='All eligible Owlet repost services were cancelled or unavailable.',
                                updated_at=NOW()
-                           WHERE id=$1 AND status='cancelled'""",
+                           WHERE id=$1 AND status IN ('cancelled','fallback_pending')""",
                         order_uuid, json.dumps(response_data),
                     )
                     return False
