@@ -58,6 +58,18 @@ def _slow_drip_batch_schedule_seconds(duration_seconds: int, batch_count: int) -
     return offsets
 
 
+def _slow_drip_recovery_schedule_seconds(
+    duration_seconds: int, batch_count: int, *, overdue: bool = False,
+) -> list[int]:
+    """Build offsets for remaining batches, accelerating only overdue orders."""
+    batch_count = max(1, int(batch_count))
+    if overdue:
+        # The original delivery window has elapsed. Resume one batch per poll
+        # cycle rather than adding another artificial two-hour wait.
+        return [index * 300 for index in range(batch_count)]
+    return _slow_drip_batch_schedule_seconds(duration_seconds, batch_count)
+
+
 def _slow_drip_batch_plan(total_views: int, duration_seconds: int) -> list[int]:
     """Create randomized batches with a strict 100-view minimum and exact total."""
     total_views = max(100, int(total_views))
@@ -626,14 +638,13 @@ async def _process_slow_order(bot, order: dict) -> None:
         # have no usable offsets. Never fall back to the final deadline here:
         # rebuild offsets for the remaining batches and persist them so every
         # worker replica resumes the same idempotent schedule.
-        if deadline and deadline > now:
-            remaining_seconds = max(300, int((deadline - now).total_seconds()))
-        else:
-            # An overdue order cannot be spread across an elapsed window.
-            # Give each remaining segment one worker poll cycle instead.
-            remaining_seconds = max(7200, (len(remaining_plan) + 1) * 300 + 300)
-        rebased = _slow_drip_batch_schedule_seconds(
-            remaining_seconds, len(remaining_plan) + 1
+        overdue = not deadline or deadline <= now
+        remaining_seconds = (
+            max(300, int((deadline - now).total_seconds()))
+            if not overdue else 0
+        )
+        rebased = _slow_drip_recovery_schedule_seconds(
+            remaining_seconds, len(remaining_plan) + 1, overdue=overdue,
         )
         state["batch_schedule_seconds"] = ([0] * len(batches)) + rebased[1:]
         state["batch_schedule_anchor_at"] = now.isoformat()
@@ -648,13 +659,13 @@ async def _process_slow_order(bot, order: dict) -> None:
     else:
         scheduled = anchor + timedelta(seconds=int(schedule[next_schedule_index]))
         if scheduled <= now and remaining_plan:
+            overdue = not deadline or deadline <= now
             remaining_seconds = (
                 max(300, int((deadline - now).total_seconds()))
-                if deadline and deadline > now
-                else max(7200, (len(remaining_plan) + 1) * 300 + 300)
+                if not overdue else 0
             )
-            rebased = _slow_drip_batch_schedule_seconds(
-                remaining_seconds, len(remaining_plan) + 1
+            rebased = _slow_drip_recovery_schedule_seconds(
+                remaining_seconds, len(remaining_plan) + 1, overdue=overdue,
             )
             # Keep offsets indexed by the total number of batches already
             # submitted so subsequent worker runs continue at the right slot.
