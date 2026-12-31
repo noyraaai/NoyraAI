@@ -9175,7 +9175,7 @@ async def x_repost_quantity(call: CallbackQuery):
         await call.answer("Invalid quantity.", show_alert=True)
         return
     if not x_repost.REPOST_MIN <= quantity <= x_repost.REPOST_MAX:
-        await call.answer("Choose between 50 and 2,000 reposts.", show_alert=True)
+        await call.answer("Choose between 20 and 1,000 reposts.", show_alert=True)
         return
     _pending_x_reposts[int(call.from_user.id)] = {
         "stage": "link", "quantity": quantity,
@@ -9243,6 +9243,7 @@ async def x_repost_confirm(call: CallbackQuery):
             quantity=quantity, credits=credits,
             message_chat_id=int(call.message.chat.id),
             message_id=int(call.message.message_id),
+            provider=x_repost.REPOST_PROVIDER,
         )
     except x_repost.DuplicateActiveOrderError as exc:
         _pending_x_reposts.pop(telegram_id, None)
@@ -9280,7 +9281,7 @@ async def x_repost_confirm(call: CallbackQuery):
     )
     await call.answer("Submitting order…")
     try:
-        response = await rss_client.add_order(
+        response = await the_owlet_client.add_order(
             x_repost.REPOST_SERVICE_ID, str(state["url"]), quantity,
         )
         payload = response if isinstance(response, dict) else {"response": str(response)[:500]}
@@ -9288,7 +9289,7 @@ async def x_repost_confirm(call: CallbackQuery):
         if not provider_id:
             await x_repost.update_order(
                 order_id, status="checking", provider_response=payload,
-                failure_reason="RSS did not return an order ID; manual reconciliation required.",
+                failure_reason="The Owlet did not return an order ID; manual reconciliation required.",
             )
             for admin_id in get_settings().super_admin_ids:
                 try:
@@ -9297,7 +9298,7 @@ async def x_repost_confirm(call: CallbackQuery):
                         "<b>𝕏 Repost order needs manual provider verification</b>\n\n"
                         f"Order: <code>{order_id[:8].upper()}</code>\n"
                         f"Customer ID: <code>{telegram_id}</code>\n"
-                        "RSS did not return an order ID. Credits remain reserved; do not submit a replacement.",
+                        "The Owlet did not return an order ID. Credits remain reserved; do not submit a replacement.",
                         parse_mode=ParseMode.HTML,
                     )
                 except Exception:
@@ -9346,12 +9347,12 @@ async def x_repost_confirm(call: CallbackQuery):
                 )
             except Exception:
                 logger.exception("[REPOST] Could not send submitted-order fallback")
-    except RssError as exc:
+    except TheOwletError as exc:
         if exc.uncertain:
             await x_repost.update_order(
                 order_id, status="checking",
                 provider_response={"submission":"uncertain","message":str(exc)[:300]},
-                failure_reason="RSS submission outcome is uncertain; manual reconciliation required.",
+                failure_reason="The Owlet submission outcome is uncertain; manual reconciliation required.",
             )
             for admin_id in get_settings().super_admin_ids:
                 try:
@@ -9487,7 +9488,7 @@ async def _x_repost_capture_input(message: Message) -> bool:
     if state.get("stage") == "quantity":
         if not raw.isdigit() or not x_repost.REPOST_MIN <= int(raw) <= x_repost.REPOST_MAX:
             await edit(
-                "<b>Invalid quantity.</b>\n\nEnter a whole number from 50 to 2,000.",
+                "<b>Invalid quantity.</b>\n\nEnter a whole number from 20 to 1,000.",
                 _x_repost_cancel_keyboard(),
             )
             try:

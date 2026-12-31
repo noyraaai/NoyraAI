@@ -151,3 +151,25 @@ def test_refunded_slow_x_views_orders_stay_terminal_in_history():
     assert "if not is_cancelled and not is_refunded:" in progress
     assert "is_completed = is_refunded or is_cancelled or (" in progress
     assert '"Refunded" if is_refunded' in progress
+
+
+
+def test_x_repost_new_orders_use_the_owlet_and_legacy_rss_orders_keep_rss_tracking():
+    repost = (ROOT / "app" / "repost.py").read_text()
+    bot = (ROOT / "app" / "bot.py").read_text()
+
+    assert "REPOST_SERVICE_ID = 21586" in repost
+    assert "REPOST_MIN = 20" in repost
+    assert "REPOST_MAX = 1000" in repost
+    assert 'provider: str = "rss"' in repost
+    assert 'clean_provider not in {"rss", "the_owlet"}' in repost
+    assert 'provider=x_repost.REPOST_PROVIDER' in bot
+    assert "await the_owlet_client.add_order(" in bot
+    assert "The Owlet submission outcome is uncertain" in bot
+
+    worker_start = repost.index("async def repost_delivery_worker")
+    worker = repost[worker_start:]
+    assert 'provider = str(order.get("provider") or "rss")' in worker
+    assert "await the_owlet_client.order_status(provider_id)" in worker
+    assert "await rss_client.order_status(provider_id)" in worker
+    assert "Legacy rows have provider='rss' and must remain on RSS." in worker

@@ -11,6 +11,7 @@ from .db import pool
 from .credit_pricing import x_service_credits_per_unit
 from .order_dedup import reject_duplicate_active_order, DuplicateActiveOrderError
 from .rss import RssError, rss_client
+from .the_owlet import TheOwletError, the_owlet_client
 from aiogram.types import InlineKeyboardButton, InlineKeyboardMarkup
 
 logger = logging.getLogger(__name__)
@@ -18,9 +19,10 @@ logger = logging.getLogger(__name__)
 POLL_INTERVAL_SECONDS = 300
 IDLE_POLL_INTERVAL_SECONDS = 300
 
-REPOST_SERVICE_ID = 6887
-REPOST_MIN = 50
-REPOST_MAX = 2000
+REPOST_SERVICE_ID = 21586
+REPOST_MIN = 20
+REPOST_MAX = 1000
+REPOST_PROVIDER = "the_owlet"
 REPOST_CREDITS_PER_UNIT = 12
 
 
@@ -30,7 +32,7 @@ async def ensure_schema() -> None:
             id UUID PRIMARY KEY,
             telegram_id BIGINT NOT NULL REFERENCES user_accounts(telegram_id) ON DELETE CASCADE,
             post_url TEXT NOT NULL,
-            quantity BIGINT NOT NULL CHECK (quantity BETWEEN 50 AND 2000),
+            quantity BIGINT NOT NULL CHECK (quantity > 0),
             credits BIGINT NOT NULL CHECK (credits > 0),
             provider TEXT NOT NULL DEFAULT 'rss',
             provider_order_id TEXT,
@@ -48,7 +50,9 @@ async def ensure_schema() -> None:
     # Remove the legacy fixed regular-price CHECK. Account-specific pricing is
     # validated transactionally in reserve_order() using the live whitelist rate.
     await pool().execute("""ALTER TABLE x_repost_orders DROP CONSTRAINT IF EXISTS x_repost_orders_check""")
+    await pool().execute("""ALTER TABLE x_repost_orders DROP CONSTRAINT IF EXISTS x_repost_orders_quantity_check""")
     await pool().execute("""ALTER TABLE x_repost_orders DROP CONSTRAINT IF EXISTS x_repost_orders_credits_check""")
+    await pool().execute("""ALTER TABLE x_repost_orders ADD CONSTRAINT x_repost_orders_quantity_check CHECK (quantity > 0)""")
     await pool().execute("""ALTER TABLE x_repost_orders ADD CONSTRAINT x_repost_orders_credits_check CHECK (credits > 0)""")
     await pool().execute("""ALTER TABLE x_repost_orders ADD COLUMN IF NOT EXISTS customer_message_chat_id BIGINT""")
     await pool().execute("""ALTER TABLE x_repost_orders ADD COLUMN IF NOT EXISTS customer_message_id BIGINT""")
@@ -64,7 +68,7 @@ async def ensure_schema() -> None:
 
 async def reserve_order(telegram_id: int, *, order_id: str, post_url: str,
                         quantity: int, credits: int, message_chat_id: int,
-                        message_id: int) -> dict | None:
+                        message_id: int, provider: str = "rss") -> dict | None:
     telegram_id, quantity, credits = int(telegram_id), int(quantity), int(credits)
     if not REPOST_MIN <= quantity <= REPOST_MAX or credits <= 0:
         raise ValueError("Invalid repost quantity or price.")
@@ -112,12 +116,15 @@ async def reserve_order(telegram_id: int, *, order_id: str, post_url: str,
                             "purchased_credits_used":credits,
                             "giftable_credits_used":giftable_used}),
             )
+            clean_provider = str(provider or "rss").strip().lower()
+            if clean_provider not in {"rss", "the_owlet"}:
+                raise ValueError("Unsupported repost provider.")
             row = await conn.fetchrow(
                 """INSERT INTO x_repost_orders(
-                       id,telegram_id,post_url,quantity,credits,status,
+                       id,telegram_id,post_url,quantity,credits,status,provider,
                        customer_message_chat_id,customer_message_id
-                   ) VALUES($1,$2,$3,$4,$5,'submitting',$6,$7) RETURNING *""",
-                order_uuid, telegram_id, post_url, quantity, credits,
+                   ) VALUES($1,$2,$3,$4,$5,'submitting',$6,$7,$8) RETURNING *""",
+                order_uuid, telegram_id, post_url, quantity, credits, clean_provider,
                 int(message_chat_id), int(message_id),
             )
             return dict(row)
@@ -346,7 +353,12 @@ async def repost_delivery_worker(bot) -> None:
                 if not provider_id:
                     continue
                 try:
-                    response = await rss_client.order_status(provider_id)
+                    provider = str(order.get("provider") or "rss").strip().lower()
+                    if provider == "the_owlet":
+                        response = await the_owlet_client.order_status(provider_id)
+                    else:
+                        # Legacy rows have provider='rss' and must remain on RSS.
+                        response = await rss_client.order_status(provider_id)
                     if not isinstance(response, dict):
                         continue
                     raw_status = str(response.get("status") or "").strip().lower().replace(" ", "_").replace("-", "_")
@@ -358,7 +370,7 @@ async def repost_delivery_worker(bot) -> None:
                             order_id, status=normalized, provider_response=response,
                             failure_reason=(f"Provider status: {normalized}" if normalized in {"failed", "rejected", "cancelled"} else None),
                         )
-                except RssError:
+                except (RssError, TheOwletError):
                     logger.info("[REPOST] Provider status check unavailable for %s", order_id[:8])
         except asyncio.CancelledError:
             raise
