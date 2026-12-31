@@ -9253,8 +9253,8 @@ async def x_repost_confirm(call: CallbackQuery):
             "This post already has an X Repost order that is still Processing or has reposts remaining."
         )
         await call.message.edit_text(
-            "<code>𝕏 Repost Order Already Processing</code>\\n\\n" + owner_text
-            + "\\n\\nPlease wait until that order is completed. Your credits were not deducted.",
+            "<code>𝕏 Repost Order Already Processing</code>\n\n" + owner_text
+            + "\n\nPlease wait until that order is completed. Your credits were not deducted.",
             parse_mode=ParseMode.HTML, reply_markup=InlineKeyboardMarkup(inline_keyboard=[]),
         )
         await call.answer("Existing X Repost order is still active.")
@@ -9272,12 +9272,12 @@ async def x_repost_confirm(call: CallbackQuery):
     await x_repost.update_order(order_id, status="pending", provider_response={"service_id": x_repost.REPOST_SERVICE_ID, "manual_admin_order": True})
     _pending_x_reposts.pop(telegram_id, None)
     submitted_body = (
-        "<code>𝕏 Repost Order Received</code>\\n\\n"
-        "Your order has been received and is waiting for processing.\\n\\n"
-        f"<code>Post:</code> <a href='{html.escape(str(state['url']), quote=True)}'>Open 𝕏 post</a>\\n"
-        f"<code>Order ID: {order_id[:8].upper()}</code>\\n"
-        f"<code>Quantity: {quantity:,} reposts</code>\\n"
-        f"<code>Credits reserved: 💳 {credits:,}</code>\\n\\n"
+        "<code>𝕏 Repost Order Received</code>\n\n"
+        "Your order has been received and is waiting for processing.\n\n"
+        f"<code>Post:</code> <a href='{html.escape(str(state['url']), quote=True)}'>Open 𝕏 post</a>\n"
+        f"<code>Order ID: {order_id[:8].upper()}</code>\n"
+        f"<code>Quantity: {quantity:,} reposts</code>\n"
+        f"<code>Credits reserved: 💳 {credits:,}</code>\n\n"
         "<code>Order Status: Pending</code>"
     )
     customer_keyboard = InlineKeyboardMarkup(inline_keyboard=[[
@@ -9293,13 +9293,13 @@ async def x_repost_confirm(call: CallbackQuery):
         InlineKeyboardButton(style="success", text="Place Order", callback_data=f"xrepost:place:{order_id}")
     ]])
     admin_text = (
-        "<b>🛒 New X Repost Order — Manual Placement</b>\\n\\n"
-        f"<b>Customer:</b> <code>{telegram_id}</code> (@{html.escape(call.from_user.username or 'Not set')})\\n"
-        f"<b>Noyra Order ID:</b> <code>{order_id}</code>\\n"
-        f"<b>Post:</b> <a href='{html.escape(str(state['url']), quote=True)}'>Open X post</a>\\n"
-        f"<b>Quantity:</b> <code>{quantity:,} reposts</code>\\n"
-        f"<b>Credits:</b> <code>{credits:,}</code>\\n"
-        f"<b>Owlet Service ID:</b> <code>{x_repost.REPOST_SERVICE_ID}</code>\\n"
+        "<b>🛒 New X Repost Order — Manual Placement</b>\n\n"
+        f"<b>Customer:</b> <code>{telegram_id}</code> (@{html.escape(call.from_user.username or 'Not set')})\n"
+        f"<b>Noyra Order ID:</b> <code>{order_id}</code>\n"
+        f"<b>Post:</b> <a href='{html.escape(str(state['url']), quote=True)}'>Open X post</a>\n"
+        f"<b>Quantity:</b> <code>{quantity:,} reposts</code>\n"
+        f"<b>Credits:</b> <code>{credits:,}</code>\n"
+        f"<b>Owlet Service ID:</b> <code>{x_repost.REPOST_SERVICE_ID}</code>\n<b>Owlet Service Rate:</b> <code>7,500</code>\n"
         "<b>Status:</b> <code>Awaiting Super Admin placement</code>"
     )
     for admin_id in sorted(get_settings().super_admin_ids):
@@ -9326,12 +9326,12 @@ async def x_repost_admin_place_order(call: CallbackQuery):
         return
     _pending_x_repost_admin_orders[admin_id] = order_id
     await call.message.answer(
-        "<b>Enter both Owlet order identifiers in ONE message.</b>\\n\\n"
-        "Line 1: Owlet Reference ID (alphanumeric)\\n"
-        "Line 2: Owlet API Order Number (numeric)\\n\\n"
-        "Example:\\n<code>BCA7D26C</code>\\n<code>5714169</code>\\n\\n"
+        "<b>Enter both Owlet order identifiers in ONE message.</b>\n\n"
+        "Line 1: Owlet Reference ID (alphanumeric)\n"
+        "Line 2: Owlet API Order Number (numeric)\n\n"
+        "Example:\n<code>BCA7D26C</code>\n<code>5714169</code>\n\n"
         "Place the order in Owlet using service ID "
-        f"<code>{x_repost.REPOST_SERVICE_ID}</code> first, then send the two IDs.\\n"
+        f"<code>{x_repost.REPOST_SERVICE_ID}</code> first, then send the two IDs.\n"
         "Send /cancel to stop.",
         parse_mode=ParseMode.HTML,
     )
@@ -9372,10 +9372,10 @@ async def _x_repost_admin_capture_input(message: Message) -> bool:
         return True
     _pending_x_repost_admin_orders.pop(admin_id, None)
     await message.answer(
-        "<b>Owlet order linked successfully.</b>\\n\\n"
-        f"Noyra Order: <code>{order_id[:8].upper()}</code>\\n"
-        f"Owlet Reference: <code>{html.escape(reference)}</code>\\n"
-        f"API Order Number: <code>{api_id}</code>\\n\\n"
+        "<b>Owlet order linked successfully.</b>\n\n"
+        f"Noyra Order: <code>{order_id[:8].upper()}</code>\n"
+        f"Owlet Reference: <code>{html.escape(reference)}</code>\n"
+        f"API Order Number: <code>{api_id}</code>\n\n"
         "Noyra will now monitor the API Order Number and notify the customer when the order finishes.",
         parse_mode=ParseMode.HTML,
     )
