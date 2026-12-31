@@ -411,6 +411,9 @@ async def repost_delivery_worker(bot) -> None:
                 order = dict(raw)
                 order_id = str(order["id"])
                 status = str(order["status"]).lower()
+                if status == "fallback_pending":
+                    await update_order(order_id, status="cancelled", failure_reason="Legacy automatic fallback disabled; manual review required.")
+                    continue
                 if status in {"failed", "rejected", "cancelled", "refunded"}:
                     try:
                         await _notify(bot, order, completed=False)
