@@ -164,3 +164,64 @@ def test_legacy_order_rebuilds_missing_schedule_without_resubmitting(monkeypatch
     assert len(state["batch_schedule_seconds"]) == 3
     assert state["batch_schedule_seconds"][1] > 0
     assert updates[-1][1]["next_batch_at"] > now
+
+
+def test_overdue_saved_slot_is_submitted_instead_of_rebased_again(monkeypatch):
+    updates = []
+    submitted = []
+
+    async def fetch_status(provider, provider_order_id):
+        return {"status": "completed", "remains": 0}
+
+    async def update_delivery_state(order_id, **kwargs):
+        updates.append((order_id, kwargs))
+
+    async def submit_batch(post_url, quantity, preferred_provider):
+        submitted.append((post_url, quantity, preferred_provider))
+        return "rss", "new-provider-order", {"order": "new-provider-order"}
+
+    monkeypatch.setattr(x_views_delivery, "_fetch_status", fetch_status)
+    monkeypatch.setattr(
+        x_views_delivery.repository, "update_x_views_delivery_state",
+        update_delivery_state,
+    )
+    monkeypatch.setattr(x_views_delivery, "_submit_batch", submit_batch)
+
+    now = datetime.now(timezone.utc)
+    anchor = now - timedelta(hours=1)
+    order = {
+        "id": "overdue-slot-order",
+        "status": "processing",
+        "delivery_type": "slow",
+        "provider": "rss",
+        "provider_order_id": "existing-provider-order",
+        "post_url": "https://x.com/example/status/123",
+        "quantity": 300,
+        "delivery_deadline_at": now + timedelta(hours=1),
+        "delivery_state": {
+            "total_views": 300,
+            "completed_views": 200,
+            "remaining_views": 100,
+            "remaining_batch_plan": [100],
+            "batches": [{
+                "number": 1,
+                "quantity": 200,
+                "provider": "rss",
+                "provider_order_id": "existing-provider-order",
+                "status": "completed",
+                "completed_at": (now - timedelta(hours=1)).isoformat(),
+                "delivered_quantity": 200,
+                "undelivered_quantity": 0,
+            }],
+            "batch_schedule_seconds": [0, 300],
+            "batch_schedule_anchor_at": anchor.isoformat(),
+        },
+    }
+
+    asyncio.run(x_views_delivery._process_slow_order(None, order))
+
+    assert submitted == [(order["post_url"], 100, "rss")]
+    assert updates
+    saved_state = updates[-1][1]["delivery_state"]
+    assert saved_state["batches"][-1]["provider_order_id"] == "new-provider-order"
+    assert updates[-1][1]["status"] == "processing"
