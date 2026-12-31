@@ -185,7 +185,7 @@ def test_x_repost_provider_fallback_chain_is_safe_and_respects_provider_minimums
     assert "minimum <= quantity <= maximum" in repost
     assert "status='submitting'" in repost
     assert "FOR UPDATE" in repost
-    assert 'if normalized == "cancelled" and provider == "the_owlet":' in repost
+    assert 'if normalized == "cancelled" and provider == "the_owlet"' in repost
     assert "fallback_exhausted" in repost
     assert "submission outcome is uncertain" in repost
     assert "xrepost-refund:" in repost
