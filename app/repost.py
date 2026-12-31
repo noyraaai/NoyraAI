@@ -179,6 +179,23 @@ async def attach_manual_provider_ids(
     return str(result).endswith(" 1")
 
 
+async def list_manual_pending_orders(*, limit: int = 5, offset: int = 0) -> list[dict]:
+    """Return only explicitly-marked Owlet orders awaiting Super Admin placement."""
+    rows = await pool().fetch(
+        """SELECT o.*, a.username
+           FROM x_repost_orders o
+           LEFT JOIN user_accounts a ON a.telegram_id=o.telegram_id
+           WHERE o.provider='the_owlet'
+             AND o.status='pending'
+             AND o.provider_order_id IS NULL
+             AND o.provider_response->>'manual_admin_order'='true'
+           ORDER BY o.created_at ASC
+           LIMIT $1 OFFSET $2""",
+        max(1, min(20, int(limit))), max(0, int(offset)),
+    )
+    return [dict(row) for row in rows]
+
+
 async def refund_order(order_id: str, *, reason: str) -> bool:
     order_uuid = uuid.UUID(str(order_id))
     async with pool().acquire() as conn:
