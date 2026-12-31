@@ -20,7 +20,7 @@ POLL_INTERVAL_SECONDS = 300
 IDLE_POLL_INTERVAL_SECONDS = 300
 
 REPOST_SERVICE_ID = 21586
-REPOST_MIN = 50
+REPOST_MIN = 25
 REPOST_MAX = 1000
 REPOST_PROVIDER = "the_owlet"
 REPOST_CREDITS_PER_UNIT = 12
@@ -68,7 +68,7 @@ async def ensure_schema() -> None:
 
 async def reserve_order(telegram_id: int, *, order_id: str, post_url: str,
                         quantity: int, credits: int, message_chat_id: int,
-                        message_id: int, provider: str = "rss") -> dict | None:
+                        message_id: int, provider: str = "the_owlet") -> dict | None:
     telegram_id, quantity, credits = int(telegram_id), int(quantity), int(credits)
     if not REPOST_MIN <= quantity <= REPOST_MAX or credits <= 0:
         raise ValueError("Invalid repost quantity or price.")
