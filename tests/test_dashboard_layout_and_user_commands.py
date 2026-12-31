@@ -176,6 +176,21 @@ def test_x_repost_new_orders_use_the_owlet_and_legacy_rss_orders_keep_rss_tracki
 
 
 
+def test_x_repost_provider_fallback_chain_is_safe_and_respects_provider_minimums():
+    repost = (ROOT / "app" / "repost.py").read_text()
+
+    assert "async def submit_fallback_after_cancel" in repost
+    assert "(6227, 10, 10000)" in repost
+    assert "(22961, 100, 10000)" in repost
+    assert "minimum <= quantity <= maximum" in repost
+    assert "status='submitting'" in repost
+    assert "FOR UPDATE" in repost
+    assert 'if normalized == "cancelled" and provider == "the_owlet":' in repost
+    assert "fallback_exhausted" in repost
+    assert "submission outcome is uncertain" in repost
+    assert "xrepost-refund:" in repost
+
+
 def test_x_repost_quantity_limits_are_25_to_1000_everywhere():
     repost = (ROOT / "app" / "repost.py").read_text()
     bot = (ROOT / "app" / "bot.py").read_text()
