@@ -43,6 +43,9 @@ async def ensure_schema() -> None:
             failure_notified_at TIMESTAMPTZ,
             customer_message_chat_id BIGINT,
             customer_message_id BIGINT,
+            owlet_reference_id TEXT,
+            admin_reminder_sent_at TIMESTAMPTZ,
+            admin_ordered_by BIGINT,
             created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
             updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
         )
@@ -56,6 +59,9 @@ async def ensure_schema() -> None:
     await pool().execute("""ALTER TABLE x_repost_orders ADD CONSTRAINT x_repost_orders_credits_check CHECK (credits > 0)""")
     await pool().execute("""ALTER TABLE x_repost_orders ADD COLUMN IF NOT EXISTS customer_message_chat_id BIGINT""")
     await pool().execute("""ALTER TABLE x_repost_orders ADD COLUMN IF NOT EXISTS customer_message_id BIGINT""")
+    await pool().execute("""ALTER TABLE x_repost_orders ADD COLUMN IF NOT EXISTS owlet_reference_id TEXT""")
+    await pool().execute("""ALTER TABLE x_repost_orders ADD COLUMN IF NOT EXISTS admin_reminder_sent_at TIMESTAMPTZ""")
+    await pool().execute("""ALTER TABLE x_repost_orders ADD COLUMN IF NOT EXISTS admin_ordered_by BIGINT""")
     await pool().execute("""
         CREATE INDEX IF NOT EXISTS ix_x_repost_orders_user_created
         ON x_repost_orders(telegram_id, created_at DESC)
@@ -143,6 +149,34 @@ async def update_order(order_id: str, *, status: str, provider_order_id: str | N
         uuid.UUID(str(order_id)), status, provider_order_id,
         json.dumps(provider_response or {}), failure_reason,
     )
+
+
+async def get_order(order_id: str) -> dict | None:
+    row = await pool().fetchrow(
+        "SELECT * FROM x_repost_orders WHERE id=$1", uuid.UUID(str(order_id))
+    )
+    return dict(row) if row else None
+
+
+async def attach_manual_provider_ids(
+    order_id: str, *, owlet_reference_id: str, api_order_id: str, admin_id: int
+) -> bool:
+    reference = str(owlet_reference_id).strip()
+    api_id = str(api_order_id).strip()
+    if not reference or not reference.isalnum() or not api_id.isdigit():
+        raise ValueError("Enter an alphanumeric Owlet reference and numeric API order number.")
+    result = await pool().execute(
+        """UPDATE x_repost_orders
+           SET status='processing', provider='the_owlet', provider_order_id=$2,
+               owlet_reference_id=$3, admin_ordered_by=$4,
+               admin_reminder_sent_at=COALESCE(admin_reminder_sent_at,NOW()),
+               provider_response=COALESCE(provider_response,'{}'::jsonb) || $5::jsonb,
+               failure_reason=NULL, updated_at=NOW()
+           WHERE id=$1 AND status='pending' AND provider_order_id IS NULL""",
+        uuid.UUID(str(order_id)), api_id, reference, int(admin_id),
+        json.dumps({"service_id": REPOST_SERVICE_ID, "manual_admin_order": True}),
+    )
+    return str(result).endswith(" 1")
 
 
 async def refund_order(order_id: str, *, reason: str) -> bool:
