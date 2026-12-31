@@ -684,7 +684,10 @@ async def _process_slow_order(bot, order: dict) -> None:
         schedule_misses_deadline = bool(
             deadline and scheduled > deadline - timedelta(minutes=5)
         )
-        if (scheduled <= now or schedule_misses_deadline) and remaining_plan:
+        # A missed slot is already due. Keep its original timestamp so the
+        # next worker pass submits it instead of perpetually moving it forward.
+        # Rebase only when the saved schedule would miss the delivery deadline.
+        if schedule_misses_deadline and remaining_plan:
             overdue = not deadline or deadline <= now
             remaining_seconds = (
                 max(300, int((deadline - now).total_seconds()))
