@@ -9313,8 +9313,7 @@ async def x_repost_confirm(call: CallbackQuery):
     await call.answer("Order received. Waiting for Super Admin placement.")
 
 
-async def _x_repost_admin_orders_view(message: Message, *, page: int = 0, edit: bool = False):
-    admin_id = int(message.from_user.id) if message.from_user else 0
+async def _x_repost_admin_orders_view(message: Message, *, admin_id: int, page: int = 0, edit: bool = False):
     if admin_id not in get_settings().super_admin_ids:
         if edit:
             await message.edit_text("Super Admin access only.")
@@ -9367,7 +9366,7 @@ async def _x_repost_admin_orders_view(message: Message, *, page: int = 0, edit: 
 
 @router.message(Command("order"))
 async def x_repost_admin_orders_command(message: Message):
-    await _x_repost_admin_orders_view(message)
+    await _x_repost_admin_orders_view(message, admin_id=int(message.from_user.id) if message.from_user else 0)
 
 
 @router.callback_query(F.data.startswith("xrepost:admin_orders:"))
@@ -9381,7 +9380,7 @@ async def x_repost_admin_orders_page(call: CallbackQuery):
     except (TypeError, ValueError):
         await call.answer("Invalid page.", show_alert=True)
         return
-    await _x_repost_admin_orders_view(call.message, page=page, edit=True)
+    await _x_repost_admin_orders_view(call.message, admin_id=admin_id, page=page, edit=True)
     await call.answer()
 
 
