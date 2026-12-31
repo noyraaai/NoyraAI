@@ -8608,7 +8608,7 @@ async def x_likes_manual_retry(message: Message, command: CommandObject) -> None
         return
     parts = (command.args or "").strip().split()
     if len(parts) != 1:
-        await message.answer("Usage: /xlikesretry ORDER_UUID\\nCheck The Owlet history first. Retry only when no matching order exists.")
+        await message.answer("Usage: /xlikesretry ORDER_UUID\nCheck The Owlet history first. Retry only when no matching order exists.")
         return
     try:
         order_id = str(uuid.UUID(parts[0]))
@@ -9329,7 +9329,7 @@ async def _x_repost_admin_orders_view(message: Message, *, admin_id: int, page: 
         orders = await x_repost.list_manual_pending_orders(limit=page_size + 1, offset=page * page_size)
         visible = orders[:page_size]
     if not visible:
-        body = "<b>Pending Manual Owlet Orders</b>\\n\\nNo orders awaiting placement."
+        body = "<b>Pending Manual Owlet Orders</b>\n\nNo orders awaiting placement."
         markup = InlineKeyboardMarkup(inline_keyboard=[])
     else:
         lines = ["<b>Pending Manual Owlet Orders</b>", f"Page {page + 1}", ""]
@@ -9357,7 +9357,7 @@ async def _x_repost_admin_orders_view(message: Message, *, admin_id: int, page: 
         if nav:
             rows.append(nav)
         markup = InlineKeyboardMarkup(inline_keyboard=rows)
-        body = "\\n".join(lines).rstrip()
+        body = "\n".join(lines).rstrip()
     if edit:
         await message.edit_text(body, parse_mode=ParseMode.HTML, reply_markup=markup, disable_web_page_preview=True)
     else:
