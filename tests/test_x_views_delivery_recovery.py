@@ -23,6 +23,26 @@ def test_slow_drip_recovery_spans_remaining_delivery_window():
     assert all(right - left >= 300 for left, right in zip(offsets, offsets[1:]))
 
 
+
+def test_recovery_schedule_respects_short_remaining_window():
+    remaining_window = 78 * 60
+    offsets = x_views_delivery._slow_drip_recovery_schedule_seconds(
+        remaining_window, 2,
+    )
+
+    assert offsets == [0, remaining_window - 300]
+
+
+def test_recovery_schedule_does_not_apply_new_order_two_hour_minimum():
+    offsets = x_views_delivery._slow_drip_recovery_schedule_seconds(
+        78 * 60, 4,
+    )
+
+    assert len(offsets) == 4
+    assert offsets[-1] <= 78 * 60 - 300
+    assert all(right - left >= 300 for left, right in zip(offsets, offsets[1:]))
+
+
 def test_legacy_order_rebuilds_missing_schedule_without_resubmitting(monkeypatch):
     updates = []
 
