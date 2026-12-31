@@ -159,7 +159,7 @@ def test_x_repost_new_orders_use_the_owlet_and_legacy_rss_orders_keep_rss_tracki
     bot = (ROOT / "app" / "bot.py").read_text()
 
     assert "REPOST_SERVICE_ID = 21586" in repost
-    assert "REPOST_MIN = 25" in repost
+    assert "REPOST_MIN = 50" in repost
     assert "REPOST_MAX = 1000" in repost
     assert 'provider: str = "rss"' in repost
     assert 'clean_provider not in {"rss", "the_owlet"}' in repost
@@ -180,28 +180,30 @@ def test_x_repost_provider_fallback_chain_is_safe_and_respects_provider_minimums
     repost = (ROOT / "app" / "repost.py").read_text()
 
     assert "async def submit_fallback_after_cancel" in repost
-    assert "(6227, 10, 10000)" in repost
-    assert "(22961, 100, 10000)" in repost
+    assert '(6227, 10, 10000, "the_owlet")' in repost
+    assert '(6887, 50, 2000, "rss")' in repost
+    assert "await rss_client.add_order(service_id, post_url, quantity)" in repost
     assert "minimum <= quantity <= maximum" in repost
     assert "status='submitting'" in repost
     assert "FOR UPDATE" in repost
-    assert 'if normalized == "cancelled" and provider == "the_owlet"' in repost
+    assert 'provider == "the_owlet" or bool(previous_response.get("fallback_history"))' in repost
     assert "fallback_exhausted" in repost
     assert "submission outcome is uncertain" in repost
     assert "xrepost-refund:" in repost
 
 
-def test_x_repost_quantity_limits_are_25_to_1000_everywhere():
+def test_x_repost_quantity_limits_are_50_to_1000_everywhere():
     repost = (ROOT / "app" / "repost.py").read_text()
     bot = (ROOT / "app" / "bot.py").read_text()
 
-    assert "REPOST_MIN = 25" in repost
+    assert "REPOST_MIN = 50" in repost
     assert "REPOST_MAX = 1000" in repost
-    assert "Minimum: 25 · Maximum: 1,000" in bot
-    assert "Enter a whole number from 25 to 1,000." in bot
-    assert "Choose between 25 and 1,000 reposts." in bot
-    assert 'text="25", callback_data="xrepost:quantity:25"' in bot
+    assert "Minimum: 50 · Maximum: 1,000" in bot
+    assert "Choose between 50 and 1,000 reposts." in bot
+    assert 'text="50", callback_data="xrepost:quantity:50"' in bot
+    assert 'text="100", callback_data="xrepost:quantity:100"' in bot
     assert 'text="200", callback_data="xrepost:quantity:200"' in bot
+    assert 'text="500", callback_data="xrepost:quantity:500"' in bot
+    assert 'text="25", callback_data="xrepost:quantity:25"' not in bot
     assert 'text="250", callback_data="xrepost:quantity:250"' not in bot
-    assert 'text="500", callback_data="xrepost:quantity:500"' not in bot
     assert 'text="1,000", callback_data="xrepost:quantity:1000"' not in bot
