@@ -9128,11 +9128,7 @@ def _x_repost_keyboard() -> InlineKeyboardMarkup:
         ],
         [
             InlineKeyboardButton(style="success",  text="100", callback_data="xrepost:quantity:100"),
-            InlineKeyboardButton(style="success",  text="250", callback_data="xrepost:quantity:250"),
-        ],
-        [
-            InlineKeyboardButton(style="success",  text="500", callback_data="xrepost:quantity:500"),
-            InlineKeyboardButton(style="success",  text="1,000", callback_data="xrepost:quantity:1000"),
+            InlineKeyboardButton(style="success",  text="200", callback_data="xrepost:quantity:200"),
         ],
         [InlineKeyboardButton(style="success",  text="Custom", callback_data="xrepost:custom")],
         [
