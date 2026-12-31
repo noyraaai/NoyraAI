@@ -58,6 +58,18 @@ def _slow_drip_batch_schedule_seconds(duration_seconds: int, batch_count: int) -
     return offsets
 
 
+def _slow_drip_recovery_schedule_seconds(
+    duration_seconds: int, batch_count: int, *, overdue: bool = False,
+) -> list[int]:
+    """Build offsets for remaining batches, accelerating only overdue orders."""
+    batch_count = max(1, int(batch_count))
+    if overdue:
+        # The original delivery window has elapsed. Resume one batch per poll
+        # cycle rather than adding another artificial two-hour wait.
+        return [index * 300 for index in range(batch_count)]
+    return _slow_drip_batch_schedule_seconds(duration_seconds, batch_count)
+
+
 def _slow_drip_batch_plan(total_views: int, duration_seconds: int) -> list[int]:
     """Create randomized batches with a strict 100-view minimum and exact total."""
     total_views = max(100, int(total_views))
@@ -612,15 +624,48 @@ async def _process_slow_order(bot, order: dict) -> None:
     if anchor and getattr(anchor, "tzinfo", None) is None:
         anchor = anchor.replace(tzinfo=timezone.utc)
     next_schedule_index = len(batches)
-    if isinstance(schedule, list) and len(schedule) > next_schedule_index and anchor:
+    schedule_is_valid = (
+        isinstance(schedule, list)
+        and len(schedule) > next_schedule_index
+        and anchor is not None
+    )
+    deadline = order.get("delivery_deadline_at")
+    if deadline and getattr(deadline, "tzinfo", None) is None:
+        deadline = deadline.replace(tzinfo=timezone.utc)
+
+    if not schedule_is_valid:
+        # Orders created before persisted randomized schedules were introduced
+        # have no usable offsets. Never fall back to the final deadline here:
+        # rebuild offsets for the remaining batches and persist them so every
+        # worker replica resumes the same idempotent schedule.
+        overdue = not deadline or deadline <= now
+        remaining_seconds = (
+            max(300, int((deadline - now).total_seconds()))
+            if not overdue else 0
+        )
+        rebased = _slow_drip_recovery_schedule_seconds(
+            remaining_seconds, len(remaining_plan) + 1, overdue=overdue,
+        )
+        state["batch_schedule_seconds"] = ([0] * len(batches)) + rebased[1:]
+        state["batch_schedule_anchor_at"] = now.isoformat()
+        next_batch_at = now + timedelta(
+            seconds=int(state["batch_schedule_seconds"][len(batches)])
+        )
+        logger.warning(
+            "[X_VIEWS] Rebuilt missing/incomplete Slow Drip schedule for order %s "
+            "(submitted_batches=%s remaining_batches=%s)",
+            order_id[:8], len(batches), len(remaining_plan),
+        )
+    else:
         scheduled = anchor + timedelta(seconds=int(schedule[next_schedule_index]))
         if scheduled <= now and remaining_plan:
-            deadline = order.get("delivery_deadline_at")
-            if deadline and getattr(deadline, "tzinfo", None) is None:
-                deadline = deadline.replace(tzinfo=timezone.utc)
-            remaining_seconds = max(300, int((deadline - now).total_seconds()) if deadline else 300)
-            rebased = _slow_drip_batch_schedule_seconds(
-                remaining_seconds, len(remaining_plan) + 1
+            overdue = not deadline or deadline <= now
+            remaining_seconds = (
+                max(300, int((deadline - now).total_seconds()))
+                if not overdue else 0
+            )
+            rebased = _slow_drip_recovery_schedule_seconds(
+                remaining_seconds, len(remaining_plan) + 1, overdue=overdue,
             )
             # Keep offsets indexed by the total number of batches already
             # submitted so subsequent worker runs continue at the right slot.
