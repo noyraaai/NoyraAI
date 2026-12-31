@@ -159,7 +159,7 @@ def test_x_repost_new_orders_use_the_owlet_and_legacy_rss_orders_keep_rss_tracki
     bot = (ROOT / "app" / "bot.py").read_text()
 
     assert "REPOST_SERVICE_ID = 21586" in repost
-    assert "REPOST_MIN = 25" in repost
+    assert "REPOST_MIN = 50" in repost
     assert "REPOST_MAX = 1000" in repost
     assert 'provider: str = "rss"' in repost
     assert 'clean_provider not in {"rss", "the_owlet"}' in repost
