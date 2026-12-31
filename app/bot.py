@@ -14759,6 +14759,7 @@ async def the_owlet_config_screen(call: CallbackQuery):
         [InlineKeyboardButton(style="success",  text="Wallet Balance", callback_data="theowlet:balance")],
         [InlineKeyboardButton(style="success",  text="Fetch X / Twitter Services", callback_data="theowlet:services")],
             [InlineKeyboardButton(style="success",  text="Fetch X Bookmarks Services", callback_data="theowlet:bookmarks")],
+        [InlineKeyboardButton(style="success",  text="Fetch X Repost Services", callback_data="theowlet:reposts")],
         [InlineKeyboardButton(style="success",  text="← SMM API Settings", callback_data="smm:config")],
     ]))
     await call.answer()
@@ -14818,13 +14819,14 @@ async def the_owlet_control_open(call: CallbackQuery):
             [InlineKeyboardButton(style="success",  text="Fetch X / Twitter Services", callback_data="theowlet:services")],
             [InlineKeyboardButton(style="success",  text="Fetch X Bookmarks Services", callback_data="theowlet:bookmarks")],
             [InlineKeyboardButton(style="success",  text="Fetch X Likes Services", callback_data="theowlet:likes")],
+            [InlineKeyboardButton(style="success",  text="Fetch X Repost Services", callback_data="theowlet:reposts")],
             [InlineKeyboardButton(style="success",  text="← SMM Control", callback_data="smm:open")],
         ]),
     )
     await call.answer()
 
 
-@router.callback_query(F.data.in_({"theowlet:services", "theowlet:bookmarks", "theowlet:likes"}))
+@router.callback_query(F.data.in_({"theowlet:services", "theowlet:bookmarks", "theowlet:likes", "theowlet:reposts"}))
 async def the_owlet_services(call: CallbackQuery):
     if not _is_smm_super_admin(call.from_user.id):
         await call.answer("Super Admin access only.", show_alert=True)
@@ -14835,19 +14837,22 @@ async def the_owlet_services(call: CallbackQuery):
         services = await the_owlet_client.services()
         bookmarks_only = call.data == "theowlet:bookmarks"
         likes_only = call.data == "theowlet:likes"
+        reposts_only = call.data == "theowlet:reposts"
         x_services = [
             service for service in services
             if (
-                re.search(r"\b(?:twitter|tweet|tweets|retweet|retweets|X)\b", str(service.get("name", "")), re.IGNORECASE)
+                re.search(r"\b(?:twitter|tweet|tweets|retweet|retweets|repost|reposts|X)\b", str(service.get("name", "")), re.IGNORECASE)
                 and (
                     (not bookmarks_only or re.search(r"\bbookmarks?\b", str(service.get("name", "")), re.IGNORECASE))
                     and (not likes_only or re.search(r"\blikes?\b", str(service.get("name", "")), re.IGNORECASE))
+                    and (not reposts_only or re.search(r"\b(?:retweets?|reposts?)\b", str(service.get("name", "")), re.IGNORECASE))
                 )
             )
         ]
         catalogue_title = (
             "X Bookmarks Services" if bookmarks_only
             else "X Likes Services" if likes_only
+            else "X Repost Services" if reposts_only
             else "X / Twitter Services"
         )
         header = [
@@ -14877,7 +14882,13 @@ async def the_owlet_services(call: CallbackQuery):
         if entries:
             chunks.append(current)
         elif services:
-            chunks.append(current + ("\nNo X Bookmarks services matched the filter." if bookmarks_only else "\nNo X/Twitter services matched the filter."))
+            empty_message = (
+                "No X Bookmarks services matched the filter." if bookmarks_only
+                else "No X Likes services matched the filter." if likes_only
+                else "No X Repost/Retweet services matched the filter." if reposts_only
+                else "No X/Twitter services matched the filter."
+            )
+            chunks.append(current + "\n" + empty_message)
         else:
             chunks.append(current + "\nThe provider returned an empty catalogue.")
 
