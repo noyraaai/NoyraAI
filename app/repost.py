@@ -182,9 +182,8 @@ async def attach_manual_provider_ids(
 async def list_manual_pending_orders(*, limit: int = 5, offset: int = 0) -> list[dict]:
     """Return only explicitly-marked Owlet orders awaiting Super Admin placement."""
     rows = await pool().fetch(
-        """SELECT o.*, a.username
+        """SELECT o.*
            FROM x_repost_orders o
-           LEFT JOIN user_accounts a ON a.telegram_id=o.telegram_id
            WHERE o.provider='the_owlet'
              AND o.status='pending'
              AND o.provider_order_id IS NULL
