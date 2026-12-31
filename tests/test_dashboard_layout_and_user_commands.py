@@ -154,56 +154,45 @@ def test_refunded_slow_x_views_orders_stay_terminal_in_history():
 
 
 
-def test_x_repost_new_orders_use_the_owlet_and_legacy_rss_orders_keep_rss_tracking():
+def test_x_repost_orders_require_manual_super_admin_owlet_placement():
     repost = (ROOT / "app" / "repost.py").read_text()
     bot = (ROOT / "app" / "bot.py").read_text()
 
     assert "REPOST_SERVICE_ID = 21586" in repost
-    assert "REPOST_MIN = 50" in repost
+    assert "REPOST_MIN = 25" in repost
     assert "REPOST_MAX = 1000" in repost
-    assert 'provider: str = "rss"' in repost
-    assert 'clean_provider not in {"rss", "the_owlet"}' in repost
-    assert 'provider=x_repost.REPOST_PROVIDER' in bot
-    assert "await the_owlet_client.add_order(" in bot
-    assert "The Owlet submission outcome is uncertain" in bot
-
-    worker_start = repost.index("async def repost_delivery_worker")
-    worker = repost[worker_start:]
-    assert 'provider = str(order.get("provider") or "rss")' in worker
-    assert "await the_owlet_client.order_status(provider_id)" in worker
-    assert "await rss_client.order_status(provider_id)" in worker
-    assert "Legacy rows have provider='rss' and must remain on RSS." in worker
+    assert 'provider: str = "the_owlet"' in repost
+    assert "async def attach_manual_provider_ids" in repost
+    assert "owlet_reference_id=$3" in repost
+    assert "provider_order_id=$2" in repost
+    assert 'callback_data=f"xrepost:place:{order_id}"' in bot
+    assert "await x_repost.attach_manual_provider_ids(" in bot
+    confirm = bot[bot.index('@router.callback_query(F.data == "xrepost:confirm")'):bot.index("async def _x_repost_capture_input")]
+    assert "await the_owlet_client.add_order(" not in confirm
+    assert "await rss_client.add_order(" not in repost
 
 
-
-def test_x_repost_provider_fallback_chain_is_safe_and_respects_provider_minimums():
-    repost = (ROOT / "app" / "repost.py").read_text()
-
-    assert "async def submit_fallback_after_cancel" in repost
-    assert '(6227, 10, 10000, "the_owlet")' in repost
-    assert '(6887, 50, 2000, "rss")' in repost
-    assert "await rss_client.add_order(service_id, post_url, quantity)" in repost
-    assert "minimum <= quantity <= maximum" in repost
-    assert "status='submitting'" in repost
-    assert "FOR UPDATE" in repost
-    assert 'provider == "the_owlet" or bool(previous_response.get("fallback_history"))' in repost
-    assert "fallback_exhausted" in repost
-    assert "submission outcome is uncertain" in repost
-    assert "xrepost-refund:" in repost
-
-
-def test_x_repost_quantity_limits_are_50_to_1000_everywhere():
+def test_x_repost_worker_checks_api_order_and_reminds_admin_after_one_hour():
     repost = (ROOT / "app" / "repost.py").read_text()
     bot = (ROOT / "app" / "bot.py").read_text()
 
-    assert "REPOST_MIN = 50" in repost
+    assert "await the_owlet_client.order_status(provider_id)" in repost
+    assert "admin_reminder_sent_at" in repost
+    assert "NOW()-INTERVAL '1 hour'" in repost
+    assert "xrepost:place:" in repost
+    assert "async def _x_repost_admin_capture_input" in bot
+    assert "API Order Number" in bot
+
+
+def test_x_repost_quantity_limits_are_25_to_1000_everywhere():
+    repost = (ROOT / "app" / "repost.py").read_text()
+    bot = (ROOT / "app" / "bot.py").read_text()
+
+    assert "REPOST_MIN = 25" in repost
     assert "REPOST_MAX = 1000" in repost
-    assert "Minimum: 50 · Maximum: 1,000" in bot
-    assert "Choose between 50 and 1,000 reposts." in bot
+    assert "Minimum: 25 · Maximum: 1,000" in bot
+    assert "Choose between 25 and 1,000 reposts." in bot
+    assert 'text="25", callback_data="xrepost:quantity:25"' in bot
     assert 'text="50", callback_data="xrepost:quantity:50"' in bot
     assert 'text="100", callback_data="xrepost:quantity:100"' in bot
     assert 'text="200", callback_data="xrepost:quantity:200"' in bot
-    assert 'text="500", callback_data="xrepost:quantity:500"' in bot
-    assert 'text="25", callback_data="xrepost:quantity:25"' not in bot
-    assert 'text="250", callback_data="xrepost:quantity:250"' not in bot
-    assert 'text="1,000", callback_data="xrepost:quantity:1000"' not in bot
