@@ -9123,12 +9123,12 @@ async def x_boost_premium(call: CallbackQuery):
 def _x_repost_keyboard() -> InlineKeyboardMarkup:
     return InlineKeyboardMarkup(inline_keyboard=[
         [
-            InlineKeyboardButton(style="success",  text="25", callback_data="xrepost:quantity:25"),
             InlineKeyboardButton(style="success",  text="50", callback_data="xrepost:quantity:50"),
+            InlineKeyboardButton(style="success",  text="100", callback_data="xrepost:quantity:100"),
         ],
         [
-            InlineKeyboardButton(style="success",  text="100", callback_data="xrepost:quantity:100"),
             InlineKeyboardButton(style="success",  text="200", callback_data="xrepost:quantity:200"),
+            InlineKeyboardButton(style="success",  text="500", callback_data="xrepost:quantity:500"),
         ],
         [InlineKeyboardButton(style="success",  text="Custom", callback_data="xrepost:custom")],
         [
@@ -9157,7 +9157,7 @@ async def x_repost_open(call: CallbackQuery):
     repost_rate = await x_service_credits_per_unit(int(call.from_user.id), "reposts")
     await call.message.edit_text(
         "<code>𝕏 Repost</code>\n\nChoose how many reposts you want.\n"
-        f"<code>Price: 💳 {repost_rate} credits per repost · Minimum: 25 · Maximum: 1,000</code>",
+        f"<code>Price: 💳 {repost_rate} credits per repost · Minimum: 50 · Maximum: 1,000</code>",
         parse_mode=ParseMode.HTML,
         reply_markup=_x_repost_keyboard(),
     )
@@ -9175,7 +9175,7 @@ async def x_repost_quantity(call: CallbackQuery):
         await call.answer("Invalid quantity.", show_alert=True)
         return
     if not x_repost.REPOST_MIN <= quantity <= x_repost.REPOST_MAX:
-        await call.answer("Choose between 25 and 1,000 reposts.", show_alert=True)
+        await call.answer("Choose between 50 and 1,000 reposts.", show_alert=True)
         return
     _pending_x_reposts[int(call.from_user.id)] = {
         "stage": "link", "quantity": quantity,
@@ -9202,7 +9202,7 @@ async def x_repost_custom(call: CallbackQuery):
     }
     await call.message.edit_text(
         "<code>Custom 𝕏 Reposts</code>\n\nEnter a whole-number quantity.\n"
-        "<code>Minimum: 25 · Maximum: 1,000</code>\n"
+        "<code>Minimum: 50 · Maximum: 1,000</code>\n"
         f"<code>Price: {await x_service_credits_per_unit(int(call.from_user.id), 'reposts')} credits per repost</code>.",
         parse_mode=ParseMode.HTML, reply_markup=_x_repost_cancel_keyboard(),
     )
