@@ -159,7 +159,7 @@ def test_x_repost_new_orders_use_the_owlet_and_legacy_rss_orders_keep_rss_tracki
     bot = (ROOT / "app" / "bot.py").read_text()
 
     assert "REPOST_SERVICE_ID = 21586" in repost
-    assert "REPOST_MIN = 20" in repost
+    assert "REPOST_MIN = 25" in repost
     assert "REPOST_MAX = 1000" in repost
     assert 'provider: str = "rss"' in repost
     assert 'clean_provider not in {"rss", "the_owlet"}' in repost
@@ -173,3 +173,17 @@ def test_x_repost_new_orders_use_the_owlet_and_legacy_rss_orders_keep_rss_tracki
     assert "await the_owlet_client.order_status(provider_id)" in worker
     assert "await rss_client.order_status(provider_id)" in worker
     assert "Legacy rows have provider='rss' and must remain on RSS." in worker
+
+
+
+def test_x_repost_quantity_limits_are_25_to_1000_everywhere():
+    repost = (ROOT / "app" / "repost.py").read_text()
+    bot = (ROOT / "app" / "bot.py").read_text()
+
+    assert "REPOST_MIN = 25" in repost
+    assert "REPOST_MAX = 1000" in repost
+    assert "Minimum: 25 · Maximum: 1,000" in bot
+    assert "Enter a whole number from 25 to 1,000." in bot
+    assert "Choose between 25 and 1,000 reposts." in bot
+    assert 'text="25", callback_data="xrepost:quantity:25"' in bot
+    assert 'text="1,000", callback_data="xrepost:quantity:1000"' in bot
