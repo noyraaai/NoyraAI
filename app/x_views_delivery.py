@@ -689,20 +689,23 @@ async def _process_slow_order(bot, order: dict) -> None:
         # Rebase only when the saved schedule would miss the delivery deadline.
         if schedule_misses_deadline and remaining_plan:
             overdue = not deadline or deadline <= now
-            remaining_seconds = (
-                max(300, int((deadline - now).total_seconds()))
-                if not overdue else 0
-            )
-            rebased = _slow_drip_recovery_schedule_seconds(
-                remaining_seconds, len(remaining_plan) + 1, overdue=overdue,
-            )
-            # Keep offsets indexed by the total number of batches already
-            # submitted so subsequent worker runs continue at the right slot.
-            state["batch_schedule_seconds"] = ([0] * len(batches)) + rebased[1:]
-            state["batch_schedule_anchor_at"] = now.isoformat()
-            next_batch_at = now + timedelta(
-                seconds=int(state["batch_schedule_seconds"][len(batches)])
-            )
+            if overdue:
+                # The delivery window has already expired. Treat every
+                # outstanding batch as due; rebasing to now + 5 minutes on
+                # each worker pass would recreate the endless postponement.
+                next_batch_at = now
+            else:
+                remaining_seconds = max(300, int((deadline - now).total_seconds()))
+                rebased = _slow_drip_recovery_schedule_seconds(
+                    remaining_seconds, len(remaining_plan) + 1,
+                )
+                # Keep offsets indexed by the total number of batches already
+                # submitted so subsequent worker runs continue at the right slot.
+                state["batch_schedule_seconds"] = ([0] * len(batches)) + rebased[1:]
+                state["batch_schedule_anchor_at"] = now.isoformat()
+                next_batch_at = now + timedelta(
+                    seconds=int(state["batch_schedule_seconds"][len(batches)])
+                )
         else:
             next_batch_at = scheduled
 

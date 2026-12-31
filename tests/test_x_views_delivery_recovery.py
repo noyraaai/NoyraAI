@@ -235,3 +235,65 @@ def test_overdue_saved_slot_is_submitted_instead_of_rebased_again(monkeypatch):
     saved_state = updates[-1][1]["delivery_state"]
     assert saved_state["batches"][-1]["provider_order_id"] == "new-provider-order"
     assert updates[-1][1]["status"] == "processing"
+
+
+def test_expired_delivery_window_submits_overdue_batch_immediately(monkeypatch):
+    updates = []
+    submitted = []
+
+    async def fetch_status(provider, provider_order_id):
+        return {"status": "completed", "remains": 0}
+
+    async def update_delivery_state(order_id, **kwargs):
+        updates.append((order_id, kwargs))
+
+    async def submit_batch(post_url, quantity, preferred_provider):
+        submitted.append((post_url, quantity, preferred_provider))
+        return "rss", "expired-window-recovery-order", {"order": "expired-window-recovery-order"}
+
+    monkeypatch.setattr(x_views_delivery, "_fetch_status", fetch_status)
+    monkeypatch.setattr(
+        x_views_delivery.repository, "update_x_views_delivery_state",
+        update_delivery_state,
+    )
+    monkeypatch.setattr(x_views_delivery, "_submit_batch", submit_batch)
+
+    now = datetime.now(timezone.utc)
+    anchor = now - timedelta(minutes=30)
+    deadline = now - timedelta(minutes=30)
+    order = {
+        "id": "expired-window-order",
+        "status": "processing",
+        "delivery_type": "slow",
+        "provider": "rss",
+        "provider_order_id": "existing-provider-order",
+        "post_url": "https://x.com/example/status/456",
+        "quantity": 200,
+        "delivery_deadline_at": deadline,
+        "delivery_next_batch_at": now + timedelta(minutes=30),
+        "delivery_state": {
+            "total_views": 200,
+            "completed_views": 100,
+            "remaining_views": 100,
+            "remaining_batch_plan": [100],
+            "batches": [{
+                "number": 1,
+                "quantity": 100,
+                "provider": "rss",
+                "provider_order_id": "existing-provider-order",
+                "status": "completed",
+                "completed_at": (now - timedelta(minutes=31)).isoformat(),
+                "delivered_quantity": 100,
+                "undelivered_quantity": 0,
+            }],
+            "batch_schedule_seconds": [0, 3600],
+            "batch_schedule_anchor_at": anchor.isoformat(),
+        },
+    }
+
+    asyncio.run(x_views_delivery._process_slow_order(None, order))
+
+    assert submitted == [(order["post_url"], 100, "rss")]
+    assert updates
+    saved_state = updates[-1][1]["delivery_state"]
+    assert saved_state["batches"][-1]["provider_order_id"] == "expired-window-recovery-order"
