@@ -19,8 +19,9 @@ async def is_credit_purchase_whitelisted(telegram_id: int, *, conn=None) -> bool
 async def is_credit_purchase_bonus_campaign_active(*, conn=None) -> bool:
     query = """SELECT EXISTS(
         SELECT 1 FROM bot_settings
-        WHERE key='credit_purchase_bonus_50_started_at'
-          AND NOW() < value::timestamptz + INTERVAL '72 hours'
+        WHERE key='credit_purchase_bonus_new_year_2027_started_at'
+          AND NOW() >= value::timestamptz
+          AND NOW() < value::timestamptz + INTERVAL '24 hours'
     )"""
     if conn is not None:
         return bool(await conn.fetchval(query))
