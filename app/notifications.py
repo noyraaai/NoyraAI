@@ -644,10 +644,11 @@ async def _deliver_due(bot, now: datetime) -> None:
 
 def _credit_bonus_campaign_message() -> str:
     return (
-        "🎉 <b>50% Credit Bonus — 3 Days!</b>\n\n"
-        "Get 50% extra credits on every purchase for the next 72 hours.\n\n"
-        "Bonus credits are for <b>replies only</b>, not "
-        "<b>𝕏 Boost / 𝕏 Views</b>."
+        "🎉 <b>Happy New Year from Noyra AI!</b>\\n\\n"
+        "We're celebrating the New Year with a little gift for you.\\n\\n"
+        "Enjoy <b>10% BONUS CREDITS</b> on every credit purchase for the next 24 hours!\\n\\n"
+        "Thank you for being part of Noyra AI. Here's to a bigger and better year ahead! 🥂\\n\\n"
+        "Bonus credits are for <b>replies only</b>, not <b>𝕏 Boost / 𝕏 Views</b>."
     )
 
 
@@ -670,7 +671,7 @@ async def send_credit_bonus_campaign_broadcast(bot, *, period_key: str) -> dict[
         uid = int(row["telegram_id"])
         claimed = await pool().fetchval(
             """INSERT INTO notification_deliveries(telegram_id,notification_type,period_key)
-               VALUES($1,'credit_purchase_bonus_50',$2) ON CONFLICT DO NOTHING RETURNING telegram_id""",
+               VALUES($1,'credit_purchase_bonus_new_year_2027',$2) ON CONFLICT DO NOTHING RETURNING telegram_id""",
             uid, period_key,
         )
         if claimed is None:
@@ -680,7 +681,7 @@ async def send_credit_bonus_campaign_broadcast(bot, *, period_key: str) -> dict[
             await bot.send_message(uid, message, parse_mode=ParseMode.HTML, reply_markup=keyboard)
             await pool().execute(
                 """UPDATE notification_deliveries SET sent_at=NOW()
-                   WHERE telegram_id=$1 AND notification_type='credit_purchase_bonus_50' AND period_key=$2""",
+                   WHERE telegram_id=$1 AND notification_type='credit_purchase_bonus_new_year_2027' AND period_key=$2""",
                 uid, period_key,
             )
             sent += 1
@@ -689,7 +690,7 @@ async def send_credit_bonus_campaign_broadcast(bot, *, period_key: str) -> dict[
             logger.info("[NOTIFICATIONS] Purchased-credit bonus campaign message failed for %s", uid, exc_info=True)
             await pool().execute(
                 """DELETE FROM notification_deliveries
-                   WHERE telegram_id=$1 AND notification_type='credit_purchase_bonus_50' AND period_key=$2""",
+                   WHERE telegram_id=$1 AND notification_type='credit_purchase_bonus_new_year_2027' AND period_key=$2""",
                 uid, period_key,
             )
         await asyncio.sleep(SEND_DELAY_SECONDS)
@@ -705,17 +706,16 @@ async def _send_credit_bonus_campaign_reminder(
     )
     sent = failed = skipped = 0
     message = (
-        f"🎉 <b>50% Credit Bonus — {hours_left} Hours Left!</b>\n\n"
-        f"Get 50% extra credits on every purchase for the next {hours_left} hours.\n\n"
-        "Bonus credits are for <b>replies only</b>, not "
-        "<b>𝕏 Boost / 𝕏 Views</b>."
+        f"🎉 <b>New Year Bonus — {hours_left} Hours Left!</b>\\n\\n"
+        f"Enjoy 10% extra credits on every credit purchase for the next {hours_left} hours!\\n\\n"
+        "Bonus credits are for <b>replies only</b>, not <b>𝕏 Boost / 𝕏 Views</b>."
     )
     keyboard = _credit_bonus_campaign_keyboard()
     for row in users:
         uid = int(row["telegram_id"])
         claimed = await pool().fetchval(
             """INSERT INTO notification_deliveries(telegram_id,notification_type,period_key)
-               VALUES($1,'credit_purchase_bonus_50',$2) ON CONFLICT DO NOTHING RETURNING telegram_id""",
+               VALUES($1,'credit_purchase_bonus_new_year_2027',$2) ON CONFLICT DO NOTHING RETURNING telegram_id""",
             uid, period_key,
         )
         if claimed is None:
@@ -725,64 +725,53 @@ async def _send_credit_bonus_campaign_reminder(
             await bot.send_message(uid, message, parse_mode=ParseMode.HTML, reply_markup=keyboard)
             await pool().execute(
                 """UPDATE notification_deliveries SET sent_at=NOW()
-                   WHERE telegram_id=$1 AND notification_type='credit_purchase_bonus_50' AND period_key=$2""",
+                   WHERE telegram_id=$1 AND notification_type='credit_purchase_bonus_new_year_2027' AND period_key=$2""",
                 uid, period_key,
             )
             sent += 1
         except Exception:
             failed += 1
-            logger.info("[NOTIFICATIONS] Purchased-credit bonus reminder failed for %s", uid, exc_info=True)
+            logger.info("[NOTIFICATIONS] New Year credit bonus reminder failed for %s", uid, exc_info=True)
             await pool().execute(
                 """DELETE FROM notification_deliveries
-                   WHERE telegram_id=$1 AND notification_type='credit_purchase_bonus_50' AND period_key=$2""",
+                   WHERE telegram_id=$1 AND notification_type='credit_purchase_bonus_new_year_2027' AND period_key=$2""",
                 uid, period_key,
             )
         await asyncio.sleep(SEND_DELAY_SECONDS)
-    logger.info(
-        "[NOTIFICATIONS] Credit bonus reminder period=%s sent=%s failed=%s skipped=%s",
-        period_key, sent, failed, skipped,
-    )
+    logger.info("[NOTIFICATIONS] New Year credit bonus reminder period=%s sent=%s failed=%s skipped=%s",
+                period_key, sent, failed, skipped)
     return {"sent": sent, "failed": failed, "skipped": skipped}
 
 
 async def _run_credit_bonus_campaign(bot, now: datetime) -> None:
     started_at = await pool().fetchval(
         """SELECT value::timestamptz FROM bot_settings
-           WHERE key='credit_purchase_bonus_50_started_at'"""
+           WHERE key='credit_purchase_bonus_new_year_2027_started_at'"""
     )
     if not started_at:
         return
     if started_at.tzinfo is None:
         started_at = started_at.replace(tzinfo=timezone.utc)
     elapsed = now - started_at
-    if elapsed >= timedelta(hours=72):
+    if elapsed < timedelta(0) or elapsed >= timedelta(hours=24):
         return
 
     launch_claim = await pool().fetchval(
         """INSERT INTO bot_settings(key,value,updated_at)
-           VALUES('credit_purchase_bonus_50_broadcast_done','true',NOW())
+           VALUES('credit_purchase_bonus_new_year_2027_broadcast_done','true',NOW())
            ON CONFLICT(key) DO NOTHING RETURNING value"""
     )
     if launch_claim:
         await send_credit_bonus_campaign_broadcast(
-            bot, period_key="credit_purchase_bonus_50:launch"
+            bot, period_key="credit_purchase_bonus_new_year_2027:launch"
         )
 
-    # If the worker was offline across more than one reminder point, send
-    # only the latest relevant reminder rather than a burst of stale notices.
-    if elapsed >= timedelta(hours=60):
-        hours_left = 12
-    elif elapsed >= timedelta(hours=48):
-        hours_left = 24
-    elif elapsed >= timedelta(hours=24):
-        hours_left = 48
-    else:
-        return
-    await _send_credit_bonus_campaign_reminder(
-        bot,
-        period_key=f"credit_purchase_bonus_50:reminder:{hours_left}h",
-        hours_left=hours_left,
-    )
+    if elapsed >= timedelta(hours=12):
+        await _send_credit_bonus_campaign_reminder(
+            bot,
+            period_key="credit_purchase_bonus_new_year_2027:reminder:12h",
+            hours_left=12,
+        )
 
 
 async def _send_missed_50_credit_regift_notices(bot, now: datetime) -> dict[str, int]:
