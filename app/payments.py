@@ -1614,12 +1614,13 @@ class PaymentService:
             campaign_active = await conn.fetchval(
                 """SELECT EXISTS(
                      SELECT 1 FROM bot_settings
-                     WHERE key='credit_purchase_bonus_50_started_at'
-                       AND NOW() < value::timestamptz + INTERVAL '72 hours'
+                     WHERE key='credit_purchase_bonus_new_year_2027_started_at'
+                       AND NOW() >= value::timestamptz
+                       AND NOW() < value::timestamptz + INTERVAL '24 hours'
                    )"""
             )
             if campaign_active:
-                bonus = calculate_purchase_bonus(int(credits), 50)
+                bonus = calculate_purchase_bonus(int(credits), 10)
                 if bonus > 0:
                     bonus_entry = await conn.fetchrow(
                         """
@@ -1629,10 +1630,10 @@ class PaymentService:
                         ON CONFLICT(reference) DO NOTHING RETURNING id
                         """,
                         int(intent["telegram_id"]), bonus,
-                        f"credit-purchase-bonus-50:payment:{tx_hash}",
-                        f"3-day 50% purchased-credit bonus ({credits} purchased; reply-only)",
-                        json.dumps({"source":"credit_purchase_bonus_50_reply_only",
-                                    "campaign":"credit_purchase_bonus_50","percent":50,
+                        f"credit-purchase-bonus-new-year-2027:payment:{tx_hash}",
+                        f"New Year 10% purchased-credit bonus ({credits} purchased; reply-only)",
+                        json.dumps({"source":"credit_purchase_bonus_new_year_2027_reply_only",
+                                    "campaign":"credit_purchase_bonus_new_year_2027","percent":10,
                                     "purchase_credits":int(credits),"payment_tx_hash":tx_hash,
                                     "reply_only":True}),
                     )
@@ -2383,7 +2384,7 @@ class PaymentService:
                 credits = int(row["credited_credits"] or row["credits"] or 0)
                 bonus_row = await pool().fetchrow(
                     "SELECT COALESCE(SUM(amount),0) AS bonus FROM credit_ledger WHERE reference=$1",
-                    f"credit-purchase-bonus-50:payment:{row['tx_hash']}",
+                    f"credit-purchase-bonus-new-year-2027:payment:{row['tx_hash']}",
                 )
                 bonus = int(bonus_row["bonus"] or 0) if bonus_row else 0
                 bonus_line = f"50% Bonus: <b>+{bonus:,} G•C</b>\n" if bonus > 0 else ""
