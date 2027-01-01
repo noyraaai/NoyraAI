@@ -741,7 +741,7 @@ class PaystackService:
                     f"credit-purchase-bonus-new-year-2027:payment:{reference}",
                 )
                 bonus = int(bonus_row["bonus"] or 0) if bonus_row else 0
-                bonus_line = f"50% Bonus: <b>+{bonus:,} G•C</b>\n" if bonus > 0 else ""
+                bonus_line = f"New Year 10% Bonus: <b>+{bonus:,} G•C</b>\n" if bonus > 0 else ""
                 message = (
                     "<b>✓ Successful Purchase</b>\n\n"
                     "Your Naira Pay payment has been received successfully.\n\n"
