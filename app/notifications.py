@@ -644,10 +644,10 @@ async def _deliver_due(bot, now: datetime) -> None:
 
 def _credit_bonus_campaign_message() -> str:
     return (
-        "🎉 <b>Happy New Year from Noyra AI!</b>\\n\\n"
-        "We're celebrating the New Year with a little gift for you.\\n\\n"
-        "Enjoy <b>10% BONUS CREDITS</b> on every credit purchase for the next 24 hours!\\n\\n"
-        "Thank you for being part of Noyra AI. Here's to a bigger and better year ahead! 🥂\\n\\n"
+        "🎉 <b>Happy New Year from Noyra AI!</b>\n\n"
+        "We're celebrating the New Year with a little gift for you.\n\n"
+        "Enjoy <b>10% BONUS CREDITS</b> on every credit purchase for the next 24 hours!\n\n"
+        "Thank you for being part of Noyra AI. Here's to a bigger and better year ahead! 🥂\n\n"
         "Bonus credits are for <b>replies only</b>, not <b>𝕏 Boost / 𝕏 Views</b>."
     )
 
@@ -765,6 +765,12 @@ async def _run_credit_bonus_campaign(bot, now: datetime) -> None:
         await send_credit_bonus_campaign_broadcast(
             bot, period_key="credit_purchase_bonus_new_year_2027:launch"
         )
+
+    # One-time corrected resend for users who received the first launch message
+    # with literal backslash-n characters instead of real Telegram line breaks.
+    await send_credit_bonus_campaign_broadcast(
+        bot, period_key="credit_purchase_bonus_new_year_2027:correction:v2"
+    )
 
     if elapsed >= timedelta(hours=12):
         await _send_credit_bonus_campaign_reminder(
