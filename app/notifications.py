@@ -706,8 +706,8 @@ async def _send_credit_bonus_campaign_reminder(
     )
     sent = failed = skipped = 0
     message = (
-        f"🎉 <b>New Year Bonus — {hours_left} Hours Left!</b>\\n\\n"
-        f"Enjoy 10% extra credits on every credit purchase for the next {hours_left} hours!\\n\\n"
+        f"🎉 <b>New Year Bonus — {hours_left} Hours Left!</b>\n\n"
+        f"Enjoy 10% extra credits on every credit purchase for the next {hours_left} hours!\n\n"
         "Bonus credits are for <b>replies only</b>, not <b>𝕏 Boost / 𝕏 Views</b>."
     )
     keyboard = _credit_bonus_campaign_keyboard()
@@ -773,9 +773,11 @@ async def _run_credit_bonus_campaign(bot, now: datetime) -> None:
     )
 
     if elapsed >= timedelta(hours=12):
+        # The original 12-hour reminder used escaped backslash-n sequences.
+        # Send a one-time corrected copy after this deployment is live.
         await _send_credit_bonus_campaign_reminder(
             bot,
-            period_key="credit_purchase_bonus_new_year_2027:reminder:12h",
+            period_key="credit_purchase_bonus_new_year_2027:reminder:12h:format-fix:v2",
             hours_left=12,
         )
 
