@@ -8319,7 +8319,7 @@ async def waiting_for_retry_orders(message: Message) -> None:
     total = likes_count + bookmarks_count
     if not total:
         await message.answer(
-            "<b>Orders Waiting for Manual Retry</b>\\n\\n"
+            "<b>Orders Waiting for Manual Retry</b>\n\n"
             "No 𝕏 Likes or 𝕏 Bookmarks orders are currently waiting for retry.",
             parse_mode=ParseMode.HTML,
         )
@@ -8356,7 +8356,7 @@ async def waiting_for_retry_orders(message: Message) -> None:
         ])
     if total > len(rows):
         lines.append(f"<i>Showing the oldest {len(rows)} of {total} waiting orders.</i>")
-    await message.answer("\\n".join(lines), parse_mode=ParseMode.HTML, disable_web_page_preview=True)
+    await message.answer("\n".join(lines), parse_mode=ParseMode.HTML, disable_web_page_preview=True)
 
 
 async def _render_x_service_orders(call: CallbackQuery, service: str, order_filter: str, *, page: int = 0):
