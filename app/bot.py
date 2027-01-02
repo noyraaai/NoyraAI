@@ -7325,6 +7325,10 @@ async def x_comment_random(call: CallbackQuery):
     if await role_for(call.from_user.id) not in {"user", "admin", "super_admin"}:
         await call.answer("Your account cannot use this option.", show_alert=True)
         return
+    existing = await _x_comment_get_state(int(call.from_user.id))
+    if existing:
+        await call.answer("You already have an active X Comment checkout. Finish or cancel it first.", show_alert=True)
+        return
     await _x_comment_save_state(int(call.from_user.id), {
         "stage": "quantity", "kind": "random",
         "chat_id": int(call.message.chat.id), "message_id": int(call.message.message_id),
@@ -7342,6 +7346,10 @@ async def x_comment_random(call: CallbackQuery):
 async def x_comment_custom(call: CallbackQuery):
     if await role_for(call.from_user.id) not in {"user", "admin", "super_admin"}:
         await call.answer("Your account cannot use this option.", show_alert=True)
+        return
+    existing = await _x_comment_get_state(int(call.from_user.id))
+    if existing:
+        await call.answer("You already have an active X Comment checkout. Finish or cancel it first.", show_alert=True)
         return
     await _x_comment_save_state(int(call.from_user.id), {
         "stage": "quantity", "kind": "custom",
@@ -7473,6 +7481,10 @@ async def x_comment_custom_amount(call: CallbackQuery):
 
 @router.callback_query(F.data == "xcomment:cancel")
 async def x_comment_cancel(call: CallbackQuery):
+    state = await _x_comment_get_state(int(call.from_user.id))
+    if state and state.get("stage") in {"generating", "submitting"}:
+        await call.answer("Your comment order is being processed. Please wait before cancelling.", show_alert=True)
+        return
     await _x_comment_clear_state(int(call.from_user.id))
     await call.message.edit_text(
         "<b>𝕏 Comment checkout cancelled.</b>",
@@ -7704,6 +7716,9 @@ async def _x_comment_capture_input(message: Message) -> bool:
         )
 
     if raw.lower() in {"/cancel", "cancel"}:
+        if state.get("stage") in {"generating", "submitting"}:
+            await message.answer("Your comment order is being processed. Please wait before cancelling.")
+            return True
         await _x_comment_clear_state(telegram_id)
         await edit("<b>𝕏 Comment checkout cancelled.</b>", _x_comment_keyboard())
         try:
