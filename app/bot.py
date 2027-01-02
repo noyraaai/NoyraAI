@@ -9406,7 +9406,7 @@ async def x_repost_confirm(call: CallbackQuery):
                     failure_reason="RSS submission result is uncertain; manual verification required.",
                 )
                 quick_status = "Under review · submission needs verification"
-                quick_intro = "We could not confirm the RSS response. Our team is checking it; please do not submit another order."
+                quick_intro = "We could not confirm the submission. Our team is checking it; please do not submit another order."
                 for admin_id in sorted(get_settings().super_admin_ids):
                     try:
                         await call.bot.send_message(
