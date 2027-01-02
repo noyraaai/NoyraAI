@@ -23,7 +23,10 @@ REPOST_SERVICE_ID = 21586
 REPOST_MIN = 25
 REPOST_MAX = 1000
 REPOST_PROVIDER = "the_owlet"
-REPOST_CREDITS_PER_UNIT = 12
+QUICK_REPOST_SERVICE_ID = 6887
+QUICK_REPOST_MIN = 50
+QUICK_REPOST_MAX = 1500
+QUICK_REPOST_PROVIDER = "rss"
 
 
 async def ensure_schema() -> None:
@@ -74,14 +77,27 @@ async def ensure_schema() -> None:
 
 async def reserve_order(telegram_id: int, *, order_id: str, post_url: str,
                         quantity: int, credits: int, message_chat_id: int,
-                        message_id: int, provider: str = "the_owlet") -> dict | None:
+                        message_id: int, provider: str = "the_owlet",
+                        rate_service: str = "reposts") -> dict | None:
     telegram_id, quantity, credits = int(telegram_id), int(quantity), int(credits)
-    if not REPOST_MIN <= quantity <= REPOST_MAX or credits <= 0:
+    clean_provider = str(provider or "the_owlet").strip().lower()
+    clean_rate_service = str(rate_service or "reposts").strip().lower()
+    if clean_rate_service == "quick_reposts":
+        quantity_min, quantity_max = QUICK_REPOST_MIN, QUICK_REPOST_MAX
+        if clean_provider != QUICK_REPOST_PROVIDER:
+            raise ValueError("Quick Repost must use the RSS provider.")
+    elif clean_rate_service == "reposts":
+        quantity_min, quantity_max = REPOST_MIN, REPOST_MAX
+        if clean_provider != REPOST_PROVIDER:
+            raise ValueError("Slow Repost must use the manual Owlet provider.")
+    else:
+        raise ValueError("Unsupported repost service.")
+    if not quantity_min <= quantity <= quantity_max or credits <= 0:
         raise ValueError("Invalid repost quantity or price.")
     order_uuid = uuid.UUID(str(order_id))
     async with pool().acquire() as conn:
         async with conn.transaction():
-            unit_price = await x_service_credits_per_unit(telegram_id, "reposts", conn=conn)
+            unit_price = await x_service_credits_per_unit(telegram_id, clean_rate_service, conn=conn)
             if credits != quantity * unit_price:
                 raise ValueError("Invalid repost price for this account.")
             existing = await conn.fetchrow(
@@ -122,7 +138,6 @@ async def reserve_order(telegram_id: int, *, order_id: str, post_url: str,
                             "purchased_credits_used":credits,
                             "giftable_credits_used":giftable_used}),
             )
-            clean_provider = str(provider or "rss").strip().lower()
             if clean_provider not in {"rss", "the_owlet"}:
                 raise ValueError("Unsupported repost provider.")
             row = await conn.fetchrow(
