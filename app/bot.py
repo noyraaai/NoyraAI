@@ -9145,10 +9145,6 @@ def _x_repost_keyboard(mode: str = "slow") -> InlineKeyboardMarkup:
                 InlineKeyboardButton(style="success", text="200", callback_data="xrepost:quantity:200"),
                 InlineKeyboardButton(style="success", text="500", callback_data="xrepost:quantity:500"),
             ],
-            [
-                InlineKeyboardButton(style="success", text="1,000", callback_data="xrepost:quantity:1000"),
-                InlineKeyboardButton(style="success", text="1,500", callback_data="xrepost:quantity:1500"),
-            ],
         ]
     else:
         quantity_rows = [
