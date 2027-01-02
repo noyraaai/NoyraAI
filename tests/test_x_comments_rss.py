@@ -59,8 +59,6 @@ class RssCustomCommentsPayloadTests(unittest.IsolatedAsyncioTestCase):
             )
 
 
-if __name__ == "__main__":
-    unittest.main()
 
 
 class XCommentCheckoutPersistenceTests(unittest.IsolatedAsyncioTestCase):
@@ -138,3 +136,6 @@ class XCommentCheckoutRegressionTests(unittest.TestCase):
         self.assertIn("await _x_comment_save_state(telegram_id, state)", capture)
         self.assertIn('reference=f"reply:{request_id}"', capture)
         self.assertIn('state.get("stage") in {"link", "generating"}', capture)
+if __name__ == "__main__":
+    unittest.main()
+
