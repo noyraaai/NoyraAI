@@ -541,3 +541,27 @@ async def delete_checkout_session(telegram_id: int) -> None:
         "DELETE FROM x_comment_checkout_sessions WHERE telegram_id=$1",
         int(telegram_id),
     )
+
+
+async def claim_checkout_submission(telegram_id: int, order_id: str) -> dict | None:
+    """Atomically claim confirmation so concurrent replica callbacks cannot double-reserve."""
+    row = await pool().fetchrow(
+        """UPDATE x_comment_checkout_sessions
+           SET state=jsonb_set(
+                   jsonb_set(state,'{stage}',to_jsonb('submitting'::text),TRUE),
+                   '{order_id}',to_jsonb($2::text),TRUE
+               ),
+               updated_at=NOW()
+           WHERE telegram_id=$1 AND state->>'stage'='confirm'
+           RETURNING state""",
+        int(telegram_id), str(order_id),
+    )
+    if not row:
+        return None
+    state = row["state"]
+    if isinstance(state, str):
+        try:
+            state = json.loads(state)
+        except (TypeError, ValueError):
+            return None
+    return dict(state) if isinstance(state, dict) else None
