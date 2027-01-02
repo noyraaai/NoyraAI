@@ -9190,10 +9190,7 @@ async def x_repost_open(call: CallbackQuery):
     quick_rate = await x_service_credits_per_unit(int(call.from_user.id), "quick_reposts")
     slow_rate = await x_service_credits_per_unit(int(call.from_user.id), "reposts")
     await call.message.edit_text(
-        "<code>𝕏 Repost Services</code>\n\n"
-        f"<code>Quick Repost: {quick_rate} credits per repost · 50–1,500 · Automatic RSS delivery</code>\n"
-        f"<code>Slow Repost: {slow_rate} credits per repost · 25–1,000 · Manual Owlet placement</code>\n\n"
-        "Choose your delivery type.",
+        "<code>Choose your Delivery Type</code>",
         parse_mode=ParseMode.HTML,
         reply_markup=_x_repost_service_keyboard(),
     )
@@ -9214,15 +9211,13 @@ async def x_repost_mode(call: CallbackQuery):
     if mode == "quick":
         rate = await x_service_credits_per_unit(uid, "quick_reposts")
         minimum, maximum = x_repost.QUICK_REPOST_MIN, x_repost.QUICK_REPOST_MAX
-        description = "Automatically submitted through RSS."
         title = "Quick Repost"
     else:
         rate = await x_service_credits_per_unit(uid, "reposts")
         minimum, maximum = x_repost.REPOST_MIN, x_repost.REPOST_MAX
-        description = "Forwarded to Super Admin for manual placement through The Owlet."
         title = "Slow Repost"
     await call.message.edit_text(
-        f"<code>{title}</code>\n\n{description}\n"
+        f"<code>{title}</code>\n"
         f"<code>Price: {rate} credits per repost · Minimum: {minimum:,} · Maximum: {maximum:,}</code>\n\n"
         "Choose a quantity.",
         parse_mode=ParseMode.HTML,
@@ -9303,7 +9298,7 @@ async def x_repost_custom(call: CallbackQuery):
 async def x_repost_cancel(call: CallbackQuery):
     _pending_x_reposts.pop(int(call.from_user.id), None)
     await call.message.edit_text(
-        "<code>𝕏 Repost Services</code>\n\nChoose Quick Repost or Slow Repost.",
+        "<code>Choose your Delivery Type</code>",
         parse_mode=ParseMode.HTML, reply_markup=_x_repost_service_keyboard(),
     )
     await call.answer()
@@ -9377,8 +9372,8 @@ async def x_repost_confirm(call: CallbackQuery):
                     order_id, status="processing", provider_order_id=provider_order_id,
                     provider_response={**payload, "service_id": x_repost.QUICK_REPOST_SERVICE_ID, "delivery_mode": "quick"},
                 )
-                quick_status = "Processing · submitted automatically through RSS"
-                quick_intro = "Your order was submitted automatically through RSS."
+                quick_status = "Processing"
+                quick_intro = "Your order has been received and is being processed."
             else:
                 await x_repost.update_order(
                     order_id, status="checking",
@@ -9386,8 +9381,8 @@ async def x_repost_confirm(call: CallbackQuery):
                                        "delivery_mode": "quick", "uncertain_submission": True},
                     failure_reason="RSS response did not include an order number; manual verification required.",
                 )
-                quick_status = "Under review · RSS did not return an order number"
-                quick_intro = "RSS received the request but did not return an order number. Our team is verifying it; please do not submit another order."
+                quick_status = "Under review · order verification in progress"
+                quick_intro = "Your order is being verified. Please do not submit another order."
                 for admin_id in sorted(get_settings().super_admin_ids):
                     try:
                         await call.bot.send_message(
@@ -9411,7 +9406,7 @@ async def x_repost_confirm(call: CallbackQuery):
                     failure_reason="RSS submission result is uncertain; manual verification required.",
                 )
                 quick_status = "Under review · submission needs verification"
-                quick_intro = "We could not confirm the RSS response. Our team is checking it; please do not submit another order."
+                quick_intro = "We could not confirm the submission. Our team is checking it; please do not submit another order."
                 for admin_id in sorted(get_settings().super_admin_ids):
                     try:
                         await call.bot.send_message(
@@ -9433,7 +9428,7 @@ async def x_repost_confirm(call: CallbackQuery):
                     failure_reason=f"RSS rejected the order: {str(exc)[:300]}",
                 )
                 quick_status = "Provider rejected the order · refund processing"
-                quick_intro = "RSS rejected the order. Your reserved credits are being refunded."
+                quick_intro = "Your order could not be accepted. Your reserved credits are being refunded."
         except Exception as exc:
             logger.exception("[X_REPOST] Unexpected Quick Repost submission result for %s", order_id[:8])
             await x_repost.update_order(
@@ -9687,7 +9682,7 @@ async def _x_repost_capture_input(message: Message) -> bool:
     if raw.lower() in {"/cancel", "cancel"}:
         _pending_x_reposts.pop(telegram_id, None)
         await edit(
-            "<code>𝕏 Repost Services</code>\n\nChoose Quick Repost or Slow Repost.",
+            "<code>Choose your Delivery Type</code>",
             _x_repost_service_keyboard(),
         )
         try:
