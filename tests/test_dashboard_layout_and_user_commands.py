@@ -171,7 +171,7 @@ def test_x_repost_orders_require_manual_super_admin_owlet_placement():
     assert "await the_owlet_client.add_order(" not in confirm
     assert "await rss_client.add_order(" in confirm
     assert "QUICK_REPOST_SERVICE_ID" in confirm
-    assert "manual_admin_order": True" in confirm
+    assert '"manual_admin_order": True' in confirm
     assert "QUICK_REPOST_MIN = 50" in repost
     assert "QUICK_REPOST_MAX = 1500" in repost
     assert "await rss_client.add_order(" not in repost
