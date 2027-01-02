@@ -8274,6 +8274,91 @@ async def x_bookmarks_confirm(call: CallbackQuery):
             parse_mode=ParseMode.HTML,
         )
 
+
+@router.message(Command("waitingforretry", ignore_case=True))
+async def waiting_for_retry_orders(message: Message) -> None:
+    """Show Super Admin the current X Likes and Bookmarks manual-retry queue."""
+    if not message.from_user or int(message.from_user.id) not in get_settings().super_admin_ids:
+        await message.answer("Super Admin access is required.")
+        return
+    if message.chat.type != ChatType.PRIVATE:
+        await message.answer("Run this command in the Noyra bot's private chat.")
+        return
+
+    try:
+        counts = await pool().fetchrow(
+            """SELECT
+                   (SELECT COUNT(*) FROM x_likes_orders
+                    WHERE status='checking' AND provider='the_owlet' AND provider_order_id IS NULL) AS likes,
+                   (SELECT COUNT(*) FROM x_bookmarks_orders
+                    WHERE status='checking' AND provider='the_owlet' AND provider_order_id IS NULL) AS bookmarks"""
+        )
+        rows = await pool().fetch(
+            """SELECT service, id, telegram_id, quantity, credits, failure_reason, created_at
+               FROM (
+                   SELECT 'Likes'::text AS service, id, telegram_id, quantity, credits,
+                          failure_reason, created_at
+                   FROM x_likes_orders
+                   WHERE status='checking' AND provider='the_owlet' AND provider_order_id IS NULL
+                   UNION ALL
+                   SELECT 'Bookmarks'::text AS service, id, telegram_id, quantity, credits,
+                          failure_reason, created_at
+                   FROM x_bookmarks_orders
+                   WHERE status='checking' AND provider='the_owlet' AND provider_order_id IS NULL
+               ) AS waiting
+               ORDER BY created_at ASC
+               LIMIT 20"""
+        )
+    except Exception:
+        logger.exception("[ADMIN] Could not load manual retry queue")
+        await message.answer("I couldn't load the retry queue right now. Please try again.")
+        return
+
+    likes_count = int(counts["likes"] or 0)
+    bookmarks_count = int(counts["bookmarks"] or 0)
+    total = likes_count + bookmarks_count
+    if not total:
+        await message.answer(
+            "<b>Orders Waiting for Manual Retry</b>\\n\\n"
+            "No 𝕏 Likes or 𝕏 Bookmarks orders are currently waiting for retry.",
+            parse_mode=ParseMode.HTML,
+        )
+        return
+
+    lines = [
+        "<b>Orders Waiting for Manual Retry</b>",
+        "",
+        f"𝕏 Likes: <code>{likes_count}</code>",
+        f"𝕏 Bookmarks: <code>{bookmarks_count}</code>",
+        f"Total: <code>{total}</code>",
+        "",
+    ]
+    for index, order in enumerate(rows, start=1):
+        service = str(order["service"])
+        order_id = str(order["id"])
+        command_name = "xlikesretry" if service == "Likes" else "xbookmarksretry"
+        created_at = order["created_at"]
+        if getattr(created_at, "tzinfo", None) is None:
+            created_at = created_at.replace(tzinfo=timezone.utc)
+        created_label = created_at.astimezone(timezone.utc).strftime("%d %b %H:%M UTC")
+        reason = str(order["failure_reason"] or "Manual provider verification required").strip()
+        if len(reason) > 150:
+            reason = reason[:147] + "..."
+        lines.extend([
+            f"<b>{index}. 𝕏 {html.escape(service)}</b>",
+            f"Order: <code>{html.escape(order_id[:8].upper())}</code>",
+            f"Customer ID: <code>{int(order['telegram_id'])}</code>",
+            f"Quantity: <code>{int(order['quantity']):,}</code> · Credits: <code>{int(order['credits']):,}</code>",
+            f"Waiting since: <code>{html.escape(created_label)}</code>",
+            f"Reason: {html.escape(reason)}",
+            f"Retry: <code>/{command_name} {html.escape(order_id)}</code>",
+            "",
+        ])
+    if total > len(rows):
+        lines.append(f"<i>Showing the oldest {len(rows)} of {total} waiting orders.</i>")
+    await message.answer("\\n".join(lines), parse_mode=ParseMode.HTML, disable_web_page_preview=True)
+
+
 async def _render_x_service_orders(call: CallbackQuery, service: str, order_filter: str, *, page: int = 0):
     if await role_for(call.from_user.id) not in {"user", "admin", "super_admin"}:
         await call.answer("Your account cannot use this option.", show_alert=True)
