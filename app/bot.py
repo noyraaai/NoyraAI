@@ -9211,15 +9211,13 @@ async def x_repost_mode(call: CallbackQuery):
     if mode == "quick":
         rate = await x_service_credits_per_unit(uid, "quick_reposts")
         minimum, maximum = x_repost.QUICK_REPOST_MIN, x_repost.QUICK_REPOST_MAX
-        description = "Automatically submitted through RSS."
         title = "Quick Repost"
     else:
         rate = await x_service_credits_per_unit(uid, "reposts")
         minimum, maximum = x_repost.REPOST_MIN, x_repost.REPOST_MAX
-        description = "Forwarded to Super Admin for manual placement through The Owlet."
         title = "Slow Repost"
     await call.message.edit_text(
-        f"<code>{title}</code>\n\n{description}\n"
+        f"<code>{title}</code>\n"
         f"<code>Price: {rate} credits per repost · Minimum: {minimum:,} · Maximum: {maximum:,}</code>\n\n"
         "Choose a quantity.",
         parse_mode=ParseMode.HTML,
@@ -9374,8 +9372,8 @@ async def x_repost_confirm(call: CallbackQuery):
                     order_id, status="processing", provider_order_id=provider_order_id,
                     provider_response={**payload, "service_id": x_repost.QUICK_REPOST_SERVICE_ID, "delivery_mode": "quick"},
                 )
-                quick_status = "Processing · submitted automatically through RSS"
-                quick_intro = "Your order was submitted automatically through RSS."
+                quick_status = "Processing"
+                quick_intro = "Your order has been received and is being processed."
             else:
                 await x_repost.update_order(
                     order_id, status="checking",
@@ -9383,8 +9381,8 @@ async def x_repost_confirm(call: CallbackQuery):
                                        "delivery_mode": "quick", "uncertain_submission": True},
                     failure_reason="RSS response did not include an order number; manual verification required.",
                 )
-                quick_status = "Under review · RSS did not return an order number"
-                quick_intro = "RSS received the request but did not return an order number. Our team is verifying it; please do not submit another order."
+                quick_status = "Under review · order verification in progress"
+                quick_intro = "Your order is being verified. Please do not submit another order."
                 for admin_id in sorted(get_settings().super_admin_ids):
                     try:
                         await call.bot.send_message(
@@ -9430,7 +9428,7 @@ async def x_repost_confirm(call: CallbackQuery):
                     failure_reason=f"RSS rejected the order: {str(exc)[:300]}",
                 )
                 quick_status = "Provider rejected the order · refund processing"
-                quick_intro = "RSS rejected the order. Your reserved credits are being refunded."
+                quick_intro = "Your order could not be accepted. Your reserved credits are being refunded."
         except Exception as exc:
             logger.exception("[X_REPOST] Unexpected Quick Repost submission result for %s", order_id[:8])
             await x_repost.update_order(
