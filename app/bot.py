@@ -663,6 +663,25 @@ _pending_x_bookmarks: dict[int, dict] = {}
 _pending_x_likes: dict[int, dict] = {}
 _pending_x_comments: dict[int, dict] = {}
 _pending_x_reposts: dict[int, dict] = {}
+
+
+async def _x_comment_get_state(telegram_id: int) -> dict | None:
+    state = await x_comments.load_checkout_session(int(telegram_id))
+    if state is None:
+        _pending_x_comments.pop(int(telegram_id), None)
+        return None
+    _pending_x_comments[int(telegram_id)] = state
+    return state
+
+
+async def _x_comment_save_state(telegram_id: int, state: dict) -> None:
+    _pending_x_comments[int(telegram_id)] = state
+    await x_comments.save_checkout_session(int(telegram_id), state)
+
+
+async def _x_comment_clear_state(telegram_id: int) -> None:
+    _pending_x_comments.pop(int(telegram_id), None)
+    await x_comments.delete_checkout_session(int(telegram_id))
 _pending_x_repost_admin_orders: dict[int, str] = {}
 _pending_feedback: set[int] = set()
 _pending_feedback_drafts: dict[int, str] = {}
@@ -7306,10 +7325,10 @@ async def x_comment_random(call: CallbackQuery):
     if await role_for(call.from_user.id) not in {"user", "admin", "super_admin"}:
         await call.answer("Your account cannot use this option.", show_alert=True)
         return
-    _pending_x_comments[int(call.from_user.id)] = {
+    await _x_comment_save_state(int(call.from_user.id), {
         "stage": "quantity", "kind": "random",
         "chat_id": int(call.message.chat.id), "message_id": int(call.message.message_id),
-    }
+    })
     await call.message.edit_text(
         "<code>Random 𝕏 Comments</code>\n\nChoose a quantity or select Custom.\n"
         "<code>Minimum: 20 · Maximum: 1,000</code>\n"
@@ -7324,10 +7343,10 @@ async def x_comment_custom(call: CallbackQuery):
     if await role_for(call.from_user.id) not in {"user", "admin", "super_admin"}:
         await call.answer("Your account cannot use this option.", show_alert=True)
         return
-    _pending_x_comments[int(call.from_user.id)] = {
+    await _x_comment_save_state(int(call.from_user.id), {
         "stage": "quantity", "kind": "custom",
         "chat_id": int(call.message.chat.id), "message_id": int(call.message.message_id),
-    }
+    })
     await call.message.edit_text(
         "<code>Custom 𝕏 Comments</code>\n\nChoose a quantity or select Custom.\n"
         "<code>Minimum: 10 · Maximum: 1,000</code>\n"
@@ -7340,7 +7359,7 @@ async def x_comment_custom(call: CallbackQuery):
 @router.callback_query(F.data == "xcomment:method:noyra")
 async def x_comment_method_noyra(call: CallbackQuery):
     telegram_id = int(call.from_user.id)
-    state = _pending_x_comments.get(telegram_id) or {}
+    state = (await _x_comment_get_state(telegram_id)) or {}
     if state.get("stage") != "method" or state.get("kind") != "custom":
         await call.answer("Please start a new custom comment order.", show_alert=True)
         return
@@ -7355,6 +7374,7 @@ async def x_comment_method_noyra(call: CallbackQuery):
         "generation_mode": reply_mode,
         "generation_credit_cost": generation_rate,
     })
+    await _x_comment_save_state(telegram_id, state)
     await call.message.edit_text(
         "<code>Custom Comments · With Noyra</code>\n\n"
         f"<code>Reply Mode: {reply_mode.title()}</code>\n"
@@ -7369,11 +7389,12 @@ async def x_comment_method_noyra(call: CallbackQuery):
 
 @router.callback_query(F.data == "xcomment:method:own")
 async def x_comment_method_own(call: CallbackQuery):
-    state = _pending_x_comments.get(int(call.from_user.id)) or {}
+    state = (await _x_comment_get_state(int(call.from_user.id))) or {}
     if state.get("stage") != "method" or state.get("kind") != "custom":
         await call.answer("Please start a new custom comment order.", show_alert=True)
         return
     state.update({"method": "own", "stage": "link"})
+    await _x_comment_save_state(int(call.from_user.id), state)
     await call.message.edit_text(
         "<code>Custom Comments · Write My Own</code>\n\n"
         "Send the public 𝕏 post link. Then send your comments, one per line.\n"
@@ -7402,7 +7423,7 @@ async def x_comment_quantity(call: CallbackQuery):
     if kind not in {"random", "custom"} or not x_comments.minimum(kind) <= quantity <= x_comments.COMMENTS_MAX:
         await call.answer("That quantity is outside the allowed range.", show_alert=True)
         return
-    state = _pending_x_comments.get(int(call.from_user.id)) or {}
+    state = (await _x_comment_get_state(int(call.from_user.id))) or {}
     if state.get("kind") != kind or state.get("stage") != "quantity":
         await call.answer("Please choose the quantity from the current order menu.", show_alert=True)
         return
@@ -7411,6 +7432,7 @@ async def x_comment_quantity(call: CallbackQuery):
     cost = quantity * await x_comments.unit_price(kind)
     if kind == "custom":
         state["stage"] = "method"
+        await _x_comment_save_state(int(call.from_user.id), state)
         await call.message.edit_text(
             f"<code>{quantity:,} {label} Comments</code>\n\n"
             f"<code>Cost: {cost:,} credits</code>\n\nHow would you like to prepare your comments?",
@@ -7418,6 +7440,7 @@ async def x_comment_quantity(call: CallbackQuery):
         )
     else:
         state["stage"] = "link"
+        await _x_comment_save_state(int(call.from_user.id), state)
         await call.message.edit_text(
             f"<code>{quantity:,} {label} Comments</code>\n\n"
             f"<code>Cost: {cost:,} credits</code>\n\nSend the public 𝕏 post link.",
@@ -7432,11 +7455,12 @@ async def x_comment_custom_amount(call: CallbackQuery):
         await call.answer("Your account cannot use this option.", show_alert=True)
         return
     kind = str(call.data or "").rsplit(":", 1)[-1]
-    state = _pending_x_comments.get(int(call.from_user.id)) or {}
+    state = (await _x_comment_get_state(int(call.from_user.id))) or {}
     if kind not in {"random", "custom"} or state.get("kind") != kind or state.get("stage") != "quantity":
         await call.answer("Please start a new comment order.", show_alert=True)
         return
     state["stage"] = "quantity_input"
+    await _x_comment_save_state(int(call.from_user.id), state)
     await call.message.edit_text(
         f"<code>Custom {kind.title()} 𝕏 Comments</code>\n\n"
         "Enter a whole-number quantity.\n"
@@ -7449,7 +7473,7 @@ async def x_comment_custom_amount(call: CallbackQuery):
 
 @router.callback_query(F.data == "xcomment:cancel")
 async def x_comment_cancel(call: CallbackQuery):
-    _pending_x_comments.pop(int(call.from_user.id), None)
+    await _x_comment_clear_state(int(call.from_user.id))
     await call.message.edit_text(
         "<b>𝕏 Comment checkout cancelled.</b>",
         parse_mode=ParseMode.HTML, reply_markup=_x_comment_keyboard(),
@@ -7507,7 +7531,7 @@ async def x_comment_orders(call: CallbackQuery):
 @router.callback_query(F.data == "xcomment:confirm")
 async def x_comment_confirm(call: CallbackQuery):
     telegram_id = int(call.from_user.id)
-    state = _pending_x_comments.get(telegram_id) or {}
+    state = (await _x_comment_get_state(telegram_id)) or {}
     if state.get("stage") != "confirm":
         await call.answer("Please start a new comment order.", show_alert=True)
         return
@@ -7517,8 +7541,10 @@ async def x_comment_confirm(call: CallbackQuery):
     kind = str(state["kind"])
     quantity = int(state["quantity"])
     credits = quantity * await x_comments.unit_price(kind)
-    order_id = str(uuid.uuid4())
+    order_id = str(state.get("order_id") or uuid.uuid4())
+    state["order_id"] = order_id
     state["stage"] = "submitting"
+    await _x_comment_save_state(telegram_id, state)
     try:
         reserved = await x_comments.reserve_order(
             telegram_id, order_id=order_id, post_url=str(state["url"]),
@@ -7526,11 +7552,15 @@ async def x_comment_confirm(call: CallbackQuery):
         )
     except Exception:
         logger.exception("[X_COMMENTS] Could not reserve credits for user %s", telegram_id)
-        _pending_x_comments.pop(telegram_id, None)
+        state["stage"] = "confirm"
+        state.pop("order_id", None)
+        await _x_comment_save_state(telegram_id, state)
         await call.answer("Could not place the order. Your credits were not changed.", show_alert=True)
         return
     if not reserved:
-        _pending_x_comments.pop(telegram_id, None)
+        state["stage"] = "confirm"
+        state.pop("order_id", None)
+        await _x_comment_save_state(telegram_id, state)
         await call.answer("Insufficient purchased credits. Please top up and try again.", show_alert=True)
         return
     generation_credits = int(state.get("generation_credits") or 0) if state.get("method") == "noyra" else 0
@@ -7548,7 +7578,7 @@ async def x_comment_confirm(call: CallbackQuery):
                 )
         except Exception:
             logger.exception("[X_COMMENTS] Could not attach generation analytics to order %s", order_id)
-    _pending_x_comments.pop(telegram_id, None)
+    await _x_comment_clear_state(telegram_id)
     await call.message.edit_text(
         "<code>Submitting your 𝕏 Comment order…</code>\n\n"
         f"<code>Quantity: {quantity:,}</code>\n<code>Credits reserved: {credits:,}</code>",
@@ -7657,7 +7687,7 @@ async def _x_comment_capture_input(message: Message) -> bool:
     if not message.from_user or not message.text:
         return False
     telegram_id = int(message.from_user.id)
-    state = _pending_x_comments.get(telegram_id)
+    state = await _x_comment_get_state(telegram_id)
     if not state:
         return False
     raw = message.text.strip()
@@ -7671,7 +7701,7 @@ async def _x_comment_capture_input(message: Message) -> bool:
         )
 
     if raw.lower() in {"/cancel", "cancel"}:
-        _pending_x_comments.pop(telegram_id, None)
+        await _x_comment_clear_state(telegram_id)
         await edit("<b>𝕏 Comment checkout cancelled.</b>", _x_comment_keyboard())
         try:
             await message.delete()
@@ -7698,6 +7728,7 @@ async def _x_comment_capture_input(message: Message) -> bool:
         cost = quantity * await x_comments.unit_price(kind)
         if kind == "custom":
             state["stage"] = "method"
+            await _x_comment_save_state(telegram_id, state)
             await edit(
                 f"<b>{quantity:,} {label} Comments</b>\n\n"
                 f"Cost: <b>{cost:,} credits</b>\n\nHow would you like to prepare your comments?",
@@ -7705,6 +7736,7 @@ async def _x_comment_capture_input(message: Message) -> bool:
             )
         else:
             state["stage"] = "link"
+            await _x_comment_save_state(telegram_id, state)
             await edit(
                 f"<b>{quantity:,} {label} Comments</b>\n\n"
                 f"Cost: <b>{cost:,} credits</b>\n\nSend the public 𝕏 post link.",
@@ -7716,7 +7748,7 @@ async def _x_comment_capture_input(message: Message) -> bool:
             pass
         return True
 
-    if state.get("stage") == "link":
+    if state.get("stage") in {"link", "generating"}:
         match = re.match(
             r"^https?://(?:www\.)?(?:x\.com|twitter\.com)/([A-Za-z0-9_]+)/status/(\d+)",
             raw, re.IGNORECASE,
@@ -7732,6 +7764,7 @@ async def _x_comment_capture_input(message: Message) -> bool:
                 pass
             return True
         state["url"] = f"https://x.com/{match.group(1)}/status/{match.group(2)}"
+        await _x_comment_save_state(telegram_id, state)
 
         if state.get("kind") == "custom" and state.get("method") == "noyra":
             quantity = int(state.get("quantity") or 0)
@@ -7764,9 +7797,18 @@ async def _x_comment_capture_input(message: Message) -> bool:
                     raise RuntimeError(str(resolved or "Noyra could not read that public 𝕏 post."))
 
                 semaphore = asyncio.Semaphore(1)
-                generated_replies: list[GeneratedReply] = []
+                generated_comments = [str(item) for item in state.get("generated_comments", [])]
+                generation_request_ids = [str(item) for item in state.get("generation_request_ids", [])]
+                if len(generated_comments) != len(generation_request_ids):
+                    generated_comments, generation_request_ids = [], []
                 generation_batch_id = str(state.get("generation_batch_id") or uuid.uuid4())
-                state["generation_batch_id"] = generation_batch_id
+                state.update({
+                    "generation_batch_id": generation_batch_id,
+                    "generated_comments": generated_comments,
+                    "generation_request_ids": generation_request_ids,
+                    "stage": "generating",
+                })
+                await _x_comment_save_state(telegram_id, state)
                 async with _generation_lock(telegram_id):
                     if payment_mode and not unlimited:
                         available = await repository.get_credit_balance(telegram_id)
@@ -7776,68 +7818,74 @@ async def _x_comment_capture_input(message: Message) -> bool:
                                 f"but your available balance is {available:,}. No comments were generated."
                             )
                     async with _typing_action(message.bot, chat_id):
-                        for offset in range(0, quantity, 10):
-                            batch_size = min(10, quantity - offset)
-                            for _ in range(batch_size):
-                                if _pending_x_comments.get(telegram_id) is not state:
-                                    return True
-                                try:
-                                    async with semaphore:
-                                        generated = await generate_reply(
-                                            telegram_id=telegram_id,
-                                            tweet=resolved.as_dict(),
-                                            role=role,
-                                        )
-                                except Exception as exc:
-                                    raise RuntimeError(
-                                        f"Noyra could not finish generating the comments: {exc}"
-                                    ) from exc
-                                if _pending_x_comments.get(telegram_id) is not state:
-                                    return True
-                                generated_replies.append(generated)
-                                try:
-                                    await x_comments.record_generation(
-                                        request_id=generated.request_id,
-                                        batch_id=generation_batch_id,
+                        for _ in range(len(generated_comments), quantity):
+                            if _pending_x_comments.get(telegram_id) is not state:
+                                return True
+                            try:
+                                async with semaphore:
+                                    generated = await generate_reply(
                                         telegram_id=telegram_id,
-                                        tweet_id=resolved.tweet_id,
-                                        generation_mode=reply_mode,
-                                        credits=generation_credit_cost,
+                                        tweet=resolved.as_dict(),
+                                        role=role,
                                     )
-                                except Exception:
-                                    logger.exception(
-                                        "[X_COMMENTS] Could not persist generated comment analytics "
-                                        "user=%s request=%s", telegram_id, generated.request_id,
-                                    )
-                                await edit(
-                                    "<code>Noyra is creating your comments…</code>\n\n"
-                                    f"<code>Progress: {len(generated_replies):,}/{quantity:,}</code>",
-                                    _x_comment_cancel_keyboard(),
+                            except Exception as exc:
+                                raise RuntimeError(
+                                    f"Noyra could not finish generating the comments: {exc}"
+                                ) from exc
+                            if _pending_x_comments.get(telegram_id) is not state:
+                                return True
+                            generated_text = str(generated.text).strip()
+                            generated_request_id = str(generated.request_id)
+                            if not generated_text or not generated_request_id:
+                                raise RuntimeError("Noyra returned an incomplete comment. Please retry.")
+                            generated_comments.append(generated_text)
+                            generation_request_ids.append(generated_request_id)
+                            state["generated_comments"] = generated_comments
+                            state["generation_request_ids"] = generation_request_ids
+                            await _x_comment_save_state(telegram_id, state)
+                            try:
+                                await x_comments.record_generation(
+                                    request_id=generated_request_id,
+                                    batch_id=generation_batch_id,
+                                    telegram_id=telegram_id,
+                                    tweet_id=resolved.tweet_id,
+                                    generation_mode=reply_mode,
+                                    credits=generation_credit_cost,
                                 )
+                            except Exception:
+                                logger.exception(
+                                    "[X_COMMENTS] Could not persist generated comment analytics "
+                                    "user=%s request=%s", telegram_id, generated_request_id,
+                                )
+                            await edit(
+                                "<code>Noyra is creating your comments…</code>\n\n"
+                                f"<code>Progress: {len(generated_comments):,}/{quantity:,}</code>",
+                                _x_comment_cancel_keyboard(),
+                            )
 
-                    if len(generated_replies) != quantity:
+                    if len(generated_comments) != quantity:
                         raise RuntimeError("Noyra did not return the full number of comments.")
 
                     if payment_mode:
-                        for generated in generated_replies:
+                        for request_id in generation_request_ids:
                             charged = await repository.debit_credits(
                                 telegram_id,
                                 generation_credit_cost,
-                                reference=f"reply:{generated.request_id}",
+                                reference=f"reply:{request_id}",
                             )
                             if not charged:
                                 logger.error(
                                     "[X_COMMENTS] Generated comment could not be debited "
                                     "user=%s request=%s credits=%s",
-                                    telegram_id, generated.request_id, generation_credit_cost,
+                                    telegram_id, request_id, generation_credit_cost,
                                 )
-
-                generated_comments = [str(item.text).strip() for item in generated_replies]
                 state["comments"] = generated_comments
+                state["generation_request_ids"] = generation_request_ids
                 state["generation_mode"] = reply_mode
                 state["generation_credit_cost"] = generation_credit_cost
                 state["generation_credits"] = generation_credits
                 state["stage"] = "confirm"
+                await _x_comment_save_state(telegram_id, state)
                 provider_credits = quantity * await x_comments.unit_price("custom")
                 total_credits = generation_credits + provider_credits
                 preview = "\n".join(
@@ -7862,6 +7910,7 @@ async def _x_comment_capture_input(message: Message) -> bool:
                     "[X_COMMENTS] Noyra comment generation failed for user %s", telegram_id
                 )
                 state["stage"] = "link"
+                await _x_comment_save_state(telegram_id, state)
                 await edit(
                     "<b>Noyra couldn't finish generating your comments.</b>\n\n"
                     f"{html.escape(str(exc)[:300])}\n\n"
@@ -7870,6 +7919,7 @@ async def _x_comment_capture_input(message: Message) -> bool:
                 )
         elif state.get("kind") == "custom":
             state["stage"] = "comments"
+            await _x_comment_save_state(telegram_id, state)
             await edit(
                 "<code>Custom 𝕏 Comments · Write My Own</code>\n\n"
                 "Send your comments, one per line.\n"
@@ -7878,6 +7928,7 @@ async def _x_comment_capture_input(message: Message) -> bool:
             )
         else:
             state["stage"] = "confirm"
+            await _x_comment_save_state(telegram_id, state)
             quantity = int(state["quantity"])
             credits = quantity * await x_comments.unit_price("random")
             await edit(
@@ -7920,6 +7971,7 @@ async def _x_comment_capture_input(message: Message) -> bool:
         state["comments"] = comments
         state["quantity"] = len(comments)
         state["stage"] = "confirm"
+        await _x_comment_save_state(telegram_id, state)
         credits = len(comments) * await x_comments.unit_price("custom")
         preview = "\n".join(f"• {html.escape(line[:100])}" for line in comments[:5])
         if len(comments) > 5:
