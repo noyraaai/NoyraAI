@@ -9190,10 +9190,7 @@ async def x_repost_open(call: CallbackQuery):
     quick_rate = await x_service_credits_per_unit(int(call.from_user.id), "quick_reposts")
     slow_rate = await x_service_credits_per_unit(int(call.from_user.id), "reposts")
     await call.message.edit_text(
-        "<code>𝕏 Repost Services</code>\n\n"
-        f"<code>Quick Repost: {quick_rate} credits per repost · 50–1,500 · Automatic RSS delivery</code>\n"
-        f"<code>Slow Repost: {slow_rate} credits per repost · 25–1,000 · Manual Owlet placement</code>\n\n"
-        "Choose your delivery type.",
+        "<code>Choose your Delivery Type</code>",
         parse_mode=ParseMode.HTML,
         reply_markup=_x_repost_service_keyboard(),
     )
@@ -9303,7 +9300,7 @@ async def x_repost_custom(call: CallbackQuery):
 async def x_repost_cancel(call: CallbackQuery):
     _pending_x_reposts.pop(int(call.from_user.id), None)
     await call.message.edit_text(
-        "<code>𝕏 Repost Services</code>\n\nChoose Quick Repost or Slow Repost.",
+        "<code>Choose your Delivery Type</code>",
         parse_mode=ParseMode.HTML, reply_markup=_x_repost_service_keyboard(),
     )
     await call.answer()
@@ -9687,7 +9684,7 @@ async def _x_repost_capture_input(message: Message) -> bool:
     if raw.lower() in {"/cancel", "cancel"}:
         _pending_x_reposts.pop(telegram_id, None)
         await edit(
-            "<code>𝕏 Repost Services</code>\n\nChoose Quick Repost or Slow Repost.",
+            "<code>Choose your Delivery Type</code>",
             _x_repost_service_keyboard(),
         )
         try:
