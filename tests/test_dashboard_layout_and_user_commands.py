@@ -169,6 +169,11 @@ def test_x_repost_orders_require_manual_super_admin_owlet_placement():
     assert "await x_repost.attach_manual_provider_ids(" in bot
     confirm = bot[bot.index('@router.callback_query(F.data == "xrepost:confirm")'):bot.index("async def _x_repost_capture_input")]
     assert "await the_owlet_client.add_order(" not in confirm
+    assert "await rss_client.add_order(" in confirm
+    assert "QUICK_REPOST_SERVICE_ID" in confirm
+    assert "manual_admin_order": True" in confirm
+    assert "QUICK_REPOST_MIN = 50" in repost
+    assert "QUICK_REPOST_MAX = 1500" in repost
     assert "await rss_client.add_order(" not in repost
 
 
@@ -190,8 +195,10 @@ def test_x_repost_quantity_limits_are_25_to_1000_everywhere():
 
     assert "REPOST_MIN = 25" in repost
     assert "REPOST_MAX = 1000" in repost
-    assert "Minimum: 25 · Maximum: 1,000" in bot
-    assert "Choose between 25 and 1,000 reposts." in bot
+    assert "Minimum: {minimum:,} · Maximum: {maximum:,}" in bot
+    assert "minimum <= int(raw) <= maximum" in bot
+    assert "Quick Repost" in bot and "Slow Repost" in bot
+    assert "50–1,500" in bot
     assert 'text="25", callback_data="xrepost:quantity:25"' in bot
     assert 'text="50", callback_data="xrepost:quantity:50"' in bot
     assert 'text="100", callback_data="xrepost:quantity:100"' in bot
