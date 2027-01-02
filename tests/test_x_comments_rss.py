@@ -61,3 +61,80 @@ class RssCustomCommentsPayloadTests(unittest.IsolatedAsyncioTestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class XCommentCheckoutPersistenceTests(unittest.IsolatedAsyncioTestCase):
+    @patch("app.x_comments.pool")
+    async def test_save_checkout_session_upserts_json_state(self, pool_factory):
+        import json
+
+        db = pool_factory.return_value
+        db.execute = AsyncMock()
+        state = {
+            "stage": "confirm",
+            "kind": "custom",
+            "comments": ["one", "two"],
+            "generation_request_ids": ["req-1", "req-2"],
+        }
+
+        await x_comments.save_checkout_session(123, state)
+
+        db.execute.assert_awaited_once()
+        args = db.execute.await_args.args
+        self.assertIn("ON CONFLICT(telegram_id)", args[0])
+        self.assertEqual(args[1], 123)
+        self.assertEqual(json.loads(args[2]), state)
+
+    @patch("app.x_comments.pool")
+    async def test_load_checkout_session_restores_json_state(self, pool_factory):
+        db = pool_factory.return_value
+        db.fetchrow = AsyncMock(return_value={"state": {
+            "stage": "confirm",
+            "kind": "custom",
+            "comments": ["saved comment"],
+        }})
+
+        restored = await x_comments.load_checkout_session(456)
+
+        self.assertEqual(restored["stage"], "confirm")
+        self.assertEqual(restored["comments"], ["saved comment"])
+        db.fetchrow.assert_awaited_once()
+
+    @patch("app.x_comments.pool")
+    async def test_load_checkout_session_decodes_json_text(self, pool_factory):
+        import json
+
+        db = pool_factory.return_value
+        db.fetchrow = AsyncMock(return_value={"state": json.dumps({
+            "stage": "generating",
+            "generated_comments": ["already generated"],
+            "generation_request_ids": ["request-1"],
+        })})
+
+        restored = await x_comments.load_checkout_session(457)
+
+        self.assertEqual(restored["stage"], "generating")
+        self.assertEqual(restored["generation_request_ids"], ["request-1"])
+
+    @patch("app.x_comments.pool")
+    async def test_delete_checkout_session_clears_shared_state(self, pool_factory):
+        db = pool_factory.return_value
+        db.execute = AsyncMock()
+
+        await x_comments.delete_checkout_session(789)
+
+        self.assertIn("DELETE FROM x_comment_checkout_sessions", db.execute.await_args.args[0])
+        self.assertEqual(db.execute.await_args.args[1], 789)
+
+
+class XCommentCheckoutRegressionTests(unittest.TestCase):
+    def test_checkout_and_generation_are_restored_from_shared_storage(self):
+        from pathlib import Path
+
+        source = (Path(__file__).resolve().parents[1] / "app" / "bot.py").read_text()
+        capture = source[source.index("async def _x_comment_capture_input"):source.index("async def _notify_likes_manual_review")]
+        self.assertIn("state = await _x_comment_get_state(telegram_id)", capture)
+        self.assertIn('"generated_comments": generated_comments', capture)
+        self.assertIn("await _x_comment_save_state(telegram_id, state)", capture)
+        self.assertIn('reference=f"reply:{request_id}"', capture)
+        self.assertIn('state.get("stage") in {"link", "generating"}', capture)
