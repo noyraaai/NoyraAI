@@ -9416,10 +9416,10 @@ async def x_repost_confirm(call: CallbackQuery):
                     try:
                         await call.bot.send_message(
                             int(admin_id),
-                            "<b>Quick Repost submission needs verification</b>\\n\\n"
-                            f"Noyra Order: <code>{order_id}</code>\\n"
-                            f"Quantity: <code>{quantity:,}</code>\\n"
-                            f"Service ID: <code>{x_repost.QUICK_REPOST_SERVICE_ID}</code>\\n"
+                            "<b>Quick Repost submission needs verification</b>\n\n"
+                            f"Noyra Order: <code>{order_id}</code>\n"
+                            f"Quantity: <code>{quantity:,}</code>\n"
+                            f"Service ID: <code>{x_repost.QUICK_REPOST_SERVICE_ID}</code>\n"
                             "RSS timed out or returned an uncertain response. Check the provider panel before any retry.",
                             parse_mode=ParseMode.HTML,
                         )
@@ -9449,8 +9449,8 @@ async def x_repost_confirm(call: CallbackQuery):
                 try:
                     await call.bot.send_message(
                         int(admin_id),
-                        "<b>Quick Repost submission needs verification</b>\\n\\n"
-                        f"Noyra Order: <code>{order_id}</code>\\n"
+                        "<b>Quick Repost submission needs verification</b>\n\n"
+                        f"Noyra Order: <code>{order_id}</code>\n"
                         "The bot could not confirm whether RSS accepted the order. Check the provider panel before any retry.",
                         parse_mode=ParseMode.HTML,
                     )
