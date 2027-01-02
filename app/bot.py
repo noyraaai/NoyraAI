@@ -9121,27 +9121,59 @@ async def x_boost_premium(call: CallbackQuery):
     await call.answer()
 
 
-def _x_repost_keyboard() -> InlineKeyboardMarkup:
+def _x_repost_service_keyboard() -> InlineKeyboardMarkup:
     return InlineKeyboardMarkup(inline_keyboard=[
         [
-            InlineKeyboardButton(style="success",  text="25", callback_data="xrepost:quantity:25"),
-            InlineKeyboardButton(style="success",  text="50", callback_data="xrepost:quantity:50"),
+            InlineKeyboardButton(style="success", text="Quick Repost", callback_data="xrepost:mode:quick"),
+            InlineKeyboardButton(style="success", text="Slow Repost", callback_data="xrepost:mode:slow"),
         ],
         [
-            InlineKeyboardButton(style="success",  text="100", callback_data="xrepost:quantity:100"),
-            InlineKeyboardButton(style="success",  text="200", callback_data="xrepost:quantity:200"),
+            InlineKeyboardButton(style="success", text="My Orders", callback_data="xrepost:orders"),
+            InlineKeyboardButton(style="success", text="← Back", callback_data="xboost:open"),
         ],
-        [InlineKeyboardButton(style="success",  text="Custom", callback_data="xrepost:custom")],
+    ])
+
+
+def _x_repost_keyboard(mode: str = "slow") -> InlineKeyboardMarkup:
+    if mode == "quick":
+        quantity_rows = [
+            [
+                InlineKeyboardButton(style="success", text="50", callback_data="xrepost:quantity:50"),
+                InlineKeyboardButton(style="success", text="100", callback_data="xrepost:quantity:100"),
+            ],
+            [
+                InlineKeyboardButton(style="success", text="200", callback_data="xrepost:quantity:200"),
+                InlineKeyboardButton(style="success", text="500", callback_data="xrepost:quantity:500"),
+            ],
+            [
+                InlineKeyboardButton(style="success", text="1,000", callback_data="xrepost:quantity:1000"),
+                InlineKeyboardButton(style="success", text="1,500", callback_data="xrepost:quantity:1500"),
+            ],
+        ]
+    else:
+        quantity_rows = [
+            [
+                InlineKeyboardButton(style="success", text="25", callback_data="xrepost:quantity:25"),
+                InlineKeyboardButton(style="success", text="50", callback_data="xrepost:quantity:50"),
+            ],
+            [
+                InlineKeyboardButton(style="success", text="100", callback_data="xrepost:quantity:100"),
+                InlineKeyboardButton(style="success", text="200", callback_data="xrepost:quantity:200"),
+            ],
+        ]
+    return InlineKeyboardMarkup(inline_keyboard=[
+        *quantity_rows,
+        [InlineKeyboardButton(style="success", text="Custom", callback_data="xrepost:custom")],
         [
-            InlineKeyboardButton(style="success",  text="My Orders", callback_data="xrepost:orders"),
-            InlineKeyboardButton(style="success",  text="← Back", callback_data="xboost:open"),
+            InlineKeyboardButton(style="success", text="My Orders", callback_data="xrepost:orders"),
+            InlineKeyboardButton(style="success", text="← Back", callback_data="xboost:repost"),
         ],
     ])
 
 
 def _x_repost_cancel_keyboard() -> InlineKeyboardMarkup:
     return InlineKeyboardMarkup(inline_keyboard=[[
-        InlineKeyboardButton(style="success",  text="Cancel", callback_data="xrepost:cancel")
+        InlineKeyboardButton(style="success", text="Cancel", callback_data="xrepost:cancel")
     ]])
 
 
@@ -9155,12 +9187,46 @@ async def x_repost_open(call: CallbackQuery):
     _pending_x_views.pop(int(call.from_user.id), None)
     await _delete_durable_x_views_state(int(call.from_user.id))
     _pending_x_likes.pop(int(call.from_user.id), None)
-    repost_rate = await x_service_credits_per_unit(int(call.from_user.id), "reposts")
+    quick_rate = await x_service_credits_per_unit(int(call.from_user.id), "quick_reposts")
+    slow_rate = await x_service_credits_per_unit(int(call.from_user.id), "reposts")
     await call.message.edit_text(
-        "<code>𝕏 Repost</code>\n\nChoose how many reposts you want.\n"
-        f"<code>Price: 💳 {repost_rate} credits per repost · Minimum: 25 · Maximum: 1,000</code>",
+        "<code>𝕏 Repost Services</code>\n\n"
+        f"<code>Quick Repost: {quick_rate} credits per repost · 50–1,500 · Automatic RSS delivery</code>\n"
+        f"<code>Slow Repost: {slow_rate} credits per repost · 25–1,000 · Manual Owlet placement</code>\n\n"
+        "Choose your delivery type.",
         parse_mode=ParseMode.HTML,
-        reply_markup=_x_repost_keyboard(),
+        reply_markup=_x_repost_service_keyboard(),
+    )
+    await call.answer()
+
+
+@router.callback_query(F.data.startswith("xrepost:mode:"))
+async def x_repost_mode(call: CallbackQuery):
+    if await role_for(call.from_user.id) not in {"user", "admin", "super_admin"}:
+        await call.answer("Your account cannot use this option.", show_alert=True)
+        return
+    mode = str(call.data).rsplit(":", 1)[-1].strip().lower()
+    if mode not in {"quick", "slow"}:
+        await call.answer("Invalid repost delivery type.", show_alert=True)
+        return
+    uid = int(call.from_user.id)
+    _pending_x_reposts[uid] = {"mode": mode}
+    if mode == "quick":
+        rate = await x_service_credits_per_unit(uid, "quick_reposts")
+        minimum, maximum = x_repost.QUICK_REPOST_MIN, x_repost.QUICK_REPOST_MAX
+        description = "Automatically submitted through RSS."
+        title = "Quick Repost"
+    else:
+        rate = await x_service_credits_per_unit(uid, "reposts")
+        minimum, maximum = x_repost.REPOST_MIN, x_repost.REPOST_MAX
+        description = "Forwarded to Super Admin for manual placement through The Owlet."
+        title = "Slow Repost"
+    await call.message.edit_text(
+        f"<code>{title}</code>\n\n{description}\n"
+        f"<code>Price: {rate} credits per repost · Minimum: {minimum:,} · Maximum: {maximum:,}</code>\n\n"
+        "Choose a quantity.",
+        parse_mode=ParseMode.HTML,
+        reply_markup=_x_repost_keyboard(mode),
     )
     await call.answer()
 
@@ -9170,22 +9236,33 @@ async def x_repost_quantity(call: CallbackQuery):
     if await role_for(call.from_user.id) not in {"user", "admin", "super_admin"}:
         await call.answer("Your account cannot use this option.", show_alert=True)
         return
+    uid = int(call.from_user.id)
+    state = _pending_x_reposts.get(uid) or {}
+    mode = str(state.get("mode") or "slow")
+    if mode not in {"quick", "slow"}:
+        await call.answer("Choose Quick Repost or Slow Repost first.", show_alert=True)
+        return
     try:
-        quantity = int(call.data.rsplit(":", 1)[-1])
+        quantity = int(call.data.rsplit(":", 1)[-1].replace(",", ""))
     except (TypeError, ValueError):
         await call.answer("Invalid quantity.", show_alert=True)
         return
-    if not x_repost.REPOST_MIN <= quantity <= x_repost.REPOST_MAX:
-        await call.answer("Choose between 25 and 1,000 reposts.", show_alert=True)
+    minimum, maximum = (
+        (x_repost.QUICK_REPOST_MIN, x_repost.QUICK_REPOST_MAX)
+        if mode == "quick" else (x_repost.REPOST_MIN, x_repost.REPOST_MAX)
+    )
+    if not minimum <= quantity <= maximum:
+        await call.answer(f"Choose between {minimum:,} and {maximum:,} reposts.", show_alert=True)
         return
-    _pending_x_reposts[int(call.from_user.id)] = {
-        "stage": "link", "quantity": quantity,
-        "credits": quantity * await x_service_credits_per_unit(int(call.from_user.id), "reposts"),
+    rate_service = "quick_reposts" if mode == "quick" else "reposts"
+    credits = quantity * await x_service_credits_per_unit(uid, rate_service)
+    _pending_x_reposts[uid] = {
+        "stage": "link", "mode": mode, "quantity": quantity, "credits": credits,
         "chat_id": int(call.message.chat.id), "message_id": int(call.message.message_id),
     }
     await call.message.edit_text(
-        f"<code>{quantity:,} 𝕏 Reposts</code>\n\n"
-        f"<code>Cost: 💳 {int(_pending_x_reposts[int(call.from_user.id)]['credits']):,} credits</code>\n\n"
+        f"<code>{quantity:,} {mode.title()} Reposts</code>\n\n"
+        f"<code>Cost: 💳 {int(credits):,} credits</code>\n\n"
         "Send the public 𝕏 post link you want to receive reposts.",
         parse_mode=ParseMode.HTML, reply_markup=_x_repost_cancel_keyboard(),
     )
@@ -9197,14 +9274,26 @@ async def x_repost_custom(call: CallbackQuery):
     if await role_for(call.from_user.id) not in {"user", "admin", "super_admin"}:
         await call.answer("Your account cannot use this option.", show_alert=True)
         return
-    _pending_x_reposts[int(call.from_user.id)] = {
-        "stage": "quantity", "chat_id": int(call.message.chat.id),
+    uid = int(call.from_user.id)
+    state = _pending_x_reposts.get(uid) or {}
+    mode = str(state.get("mode") or "slow")
+    if mode not in {"quick", "slow"}:
+        await call.answer("Choose Quick Repost or Slow Repost first.", show_alert=True)
+        return
+    rate_service = "quick_reposts" if mode == "quick" else "reposts"
+    rate = await x_service_credits_per_unit(uid, rate_service)
+    minimum, maximum = (
+        (x_repost.QUICK_REPOST_MIN, x_repost.QUICK_REPOST_MAX)
+        if mode == "quick" else (x_repost.REPOST_MIN, x_repost.REPOST_MAX)
+    )
+    _pending_x_reposts[uid] = {
+        "stage": "quantity", "mode": mode, "chat_id": int(call.message.chat.id),
         "message_id": int(call.message.message_id),
     }
     await call.message.edit_text(
-        "<code>Custom 𝕏 Reposts</code>\n\nEnter a whole-number quantity.\n"
-        "<code>Minimum: 25 · Maximum: 1,000</code>\n"
-        f"<code>Price: {await x_service_credits_per_unit(int(call.from_user.id), 'reposts')} credits per repost</code>.",
+        f"<code>Custom {mode.title()} Reposts</code>\n\nEnter a whole-number quantity.\n"
+        f"<code>Minimum: {minimum:,} · Maximum: {maximum:,}</code>\n"
+        f"<code>Price: {rate} credits per repost</code>.",
         parse_mode=ParseMode.HTML, reply_markup=_x_repost_cancel_keyboard(),
     )
     await call.answer()
@@ -9214,8 +9303,8 @@ async def x_repost_custom(call: CallbackQuery):
 async def x_repost_cancel(call: CallbackQuery):
     _pending_x_reposts.pop(int(call.from_user.id), None)
     await call.message.edit_text(
-        "<b>𝕏 Repost checkout cancelled.</b>",
-        parse_mode=ParseMode.HTML, reply_markup=_x_repost_keyboard(),
+        "<code>𝕏 Repost Services</code>\n\nChoose Quick Repost or Slow Repost.",
+        parse_mode=ParseMode.HTML, reply_markup=_x_repost_service_keyboard(),
     )
     await call.answer()
 
@@ -9234,8 +9323,14 @@ async def x_repost_confirm(call: CallbackQuery):
         await call.answer("Your account cannot use this option.", show_alert=True)
         return
 
+    mode = str(state.get("mode") or "slow")
+    if mode not in {"quick", "slow"}:
+        await call.answer("Please select a repost delivery type again.", show_alert=True)
+        return
     quantity = int(state["quantity"])
-    credits = quantity * await x_service_credits_per_unit(telegram_id, "reposts")
+    rate_service = "quick_reposts" if mode == "quick" else "reposts"
+    provider = x_repost.QUICK_REPOST_PROVIDER if mode == "quick" else x_repost.REPOST_PROVIDER
+    credits = quantity * await x_service_credits_per_unit(telegram_id, rate_service)
     order_id = str(uuid.uuid4())
     try:
         reserved = await x_repost.reserve_order(
@@ -9243,7 +9338,7 @@ async def x_repost_confirm(call: CallbackQuery):
             quantity=quantity, credits=credits,
             message_chat_id=int(call.message.chat.id),
             message_id=int(call.message.message_id),
-            provider=x_repost.REPOST_PROVIDER,
+            provider=provider, rate_service=rate_service,
         )
     except x_repost.DuplicateActiveOrderError as exc:
         _pending_x_reposts.pop(telegram_id, None)
@@ -9269,16 +9364,124 @@ async def x_repost_confirm(call: CallbackQuery):
         await call.answer("Insufficient purchased credits. Please top up and try again.", show_alert=True)
         return
 
-    await x_repost.update_order(order_id, status="pending", provider_response={"service_id": x_repost.REPOST_SERVICE_ID, "manual_admin_order": True})
     _pending_x_reposts.pop(telegram_id, None)
+    if mode == "quick":
+        try:
+            result = await rss_client.add_order(
+                x_repost.QUICK_REPOST_SERVICE_ID, str(state["url"]), quantity
+            )
+            payload = result if isinstance(result, dict) else {"response": str(result)[:500]}
+            provider_order_id = str(payload.get("order") or payload.get("order_id") or "").strip()
+            if provider_order_id:
+                await x_repost.update_order(
+                    order_id, status="processing", provider_order_id=provider_order_id,
+                    provider_response={**payload, "service_id": x_repost.QUICK_REPOST_SERVICE_ID, "delivery_mode": "quick"},
+                )
+                quick_status = "Processing · submitted automatically through RSS"
+            else:
+                await x_repost.update_order(
+                    order_id, status="checking",
+                    provider_response={**payload, "service_id": x_repost.QUICK_REPOST_SERVICE_ID,
+                                       "delivery_mode": "quick", "uncertain_submission": True},
+                    failure_reason="RSS response did not include an order number; manual verification required.",
+                )
+                quick_status = "Under review · RSS did not return an order number"
+                for admin_id in sorted(get_settings().super_admin_ids):
+                    try:
+                        await call.bot.send_message(
+                            int(admin_id),
+                            "<b>Quick Repost needs verification</b>\n\n"
+                            f"Noyra Order: <code>{order_id}</code>\n"
+                            f"Quantity: <code>{quantity:,}</code>\n"
+                            f"Service ID: <code>{x_repost.QUICK_REPOST_SERVICE_ID}</code>\n"
+                            "RSS returned no order number. Check the provider panel before any retry.",
+                            parse_mode=ParseMode.HTML,
+                        )
+                    except Exception:
+                        logger.exception("[X_REPOST] Could not alert Super Admin about uncertain RSS submission.")
+        except RssError as exc:
+            if exc.uncertain:
+                await x_repost.update_order(
+                    order_id, status="checking",
+                    provider_response={"service_id": x_repost.QUICK_REPOST_SERVICE_ID,
+                                       "delivery_mode": "quick", "uncertain_submission": True,
+                                       "submission_error": str(exc)[:300]},
+                    failure_reason="RSS submission result is uncertain; manual verification required.",
+                )
+                quick_status = "Under review · submission needs verification"
+                for admin_id in sorted(get_settings().super_admin_ids):
+                    try:
+                        await call.bot.send_message(
+                            int(admin_id),
+                            "<b>Quick Repost submission needs verification</b>\n\n"
+                            f"Noyra Order: <code>{order_id}</code>\n"
+                            f"Quantity: <code>{quantity:,}</code>\n"
+                            f"Service ID: <code>{x_repost.QUICK_REPOST_SERVICE_ID}</code>\n"
+                            "RSS timed out or returned an uncertain response. Check the provider panel before any retry.",
+                            parse_mode=ParseMode.HTML,
+                        )
+                    except Exception:
+                        logger.exception("[X_REPOST] Could not alert Super Admin about uncertain RSS submission.")
+            else:
+                await x_repost.update_order(
+                    order_id, status="failed",
+                    provider_response={"service_id": x_repost.QUICK_REPOST_SERVICE_ID,
+                                       "delivery_mode": "quick", "submission_error": str(exc)[:300]},
+                    failure_reason=f"RSS rejected the order: {str(exc)[:300]}",
+                )
+                quick_status = "Provider rejected the order · refund processing"
+        except Exception as exc:
+            logger.exception("[X_REPOST] Unexpected Quick Repost submission result for %s", order_id[:8])
+            await x_repost.update_order(
+                order_id, status="checking",
+                provider_response={"service_id": x_repost.QUICK_REPOST_SERVICE_ID,
+                                   "delivery_mode": "quick", "uncertain_submission": True,
+                                   "submission_error": str(exc)[:300]},
+                failure_reason="Unexpected RSS submission result; manual verification required.",
+            )
+            quick_status = "Under review · submission needs verification"
+            for admin_id in sorted(get_settings().super_admin_ids):
+                try:
+                    await call.bot.send_message(
+                        int(admin_id),
+                        "<b>Quick Repost submission needs verification</b>\n\n"
+                        f"Noyra Order: <code>{order_id}</code>\n"
+                        "The bot could not confirm whether RSS accepted the order. Check the provider panel before any retry.",
+                        parse_mode=ParseMode.HTML,
+                    )
+                except Exception:
+                    logger.exception("[X_REPOST] Could not alert Super Admin about uncertain RSS submission.")
+        submitted_body = (
+            "<code>𝕏 Quick Repost Order Received</code>\n\n"
+            "Your order was submitted automatically.\n\n"
+            f"<code>Order ID: {order_id[:8].upper()}</code>\n"
+            f"<code>Quantity: {quantity:,} reposts</code>\n"
+            f"<code>Credits reserved: 💳 {credits:,}</code>\n\n"
+            f"<code>Order Status: {quick_status}</code>"
+        )
+        customer_keyboard = InlineKeyboardMarkup(inline_keyboard=[[
+            InlineKeyboardButton(style="success", text="My Dashboard", callback_data="user_dashboard:open"),
+            InlineKeyboardButton(style="success", text="My Orders", callback_data="xrepost:orders"),
+        ]])
+        await call.message.edit_text(
+            submitted_body, parse_mode=ParseMode.HTML, reply_markup=customer_keyboard,
+            disable_web_page_preview=True,
+        )
+        await call.answer("Quick Repost submitted through RSS.")
+        return
+
+    await x_repost.update_order(
+        order_id, status="pending",
+        provider_response={"service_id": x_repost.REPOST_SERVICE_ID, "manual_admin_order": True, "delivery_mode": "slow"},
+    )
     submitted_body = (
-        "<code>𝕏 Repost Order Received</code>\n\n"
-        "Your order has been received and is waiting for processing.\n\n"
+        "<code>𝕏 Slow Repost Order Received</code>\n\n"
+        "Your order has been received and is waiting for Super Admin placement.\n\n"
         f"<code>Post:</code> <a href='{html.escape(str(state['url']), quote=True)}'>Open 𝕏 post</a>\n"
         f"<code>Order ID: {order_id[:8].upper()}</code>\n"
         f"<code>Quantity: {quantity:,} reposts</code>\n"
         f"<code>Credits reserved: 💳 {credits:,}</code>\n\n"
-        "<code>Order Status: Pending</code>"
+        "<code>Order Status: Pending placement</code>"
     )
     customer_keyboard = InlineKeyboardMarkup(inline_keyboard=[[
         InlineKeyboardButton(style="success", text="My Dashboard", callback_data="user_dashboard:open"),
@@ -9293,7 +9496,7 @@ async def x_repost_confirm(call: CallbackQuery):
         InlineKeyboardButton(style="success", text="Place Order", callback_data=f"xrepost:place:{order_id}")
     ]])
     admin_text = (
-        "<b>🛒 New X Repost Order — Manual Placement</b>\n\n"
+        "<b>🛒 New X Slow Repost Order — Manual Placement</b>\n\n"
         f"<b>Customer:</b> <code>{telegram_id}</code> (@{html.escape(call.from_user.username or 'Not set')})\n"
         f"<b>Noyra Order ID:</b> <code>{order_id}</code>\n"
         f"<b>Post:</b> <a href='{html.escape(str(state['url']), quote=True)}'>Open X post</a>\n"
@@ -9310,7 +9513,7 @@ async def x_repost_confirm(call: CallbackQuery):
             )
         except Exception:
             logger.exception("[X_REPOST] Could not forward manual order to Super Admin %s", admin_id)
-    await call.answer("Order received. Waiting for Super Admin placement.")
+    await call.answer("Slow Repost order received. Waiting for Super Admin placement.")
 
 
 async def _x_repost_admin_orders_view(message: Message, *, admin_id: int, page: int = 0, edit: bool = False):
@@ -9462,6 +9665,12 @@ async def _x_repost_capture_input(message: Message) -> bool:
         return False
     raw = message.text.strip()
     chat_id, message_id = int(state["chat_id"]), int(state["message_id"])
+    mode = str(state.get("mode") or "slow")
+    rate_service = "quick_reposts" if mode == "quick" else "reposts"
+    minimum, maximum = (
+        (x_repost.QUICK_REPOST_MIN, x_repost.QUICK_REPOST_MAX)
+        if mode == "quick" else (x_repost.REPOST_MIN, x_repost.REPOST_MAX)
+    )
 
     async def edit(body: str, markup=None):
         await message.bot.edit_message_text(
@@ -9472,7 +9681,10 @@ async def _x_repost_capture_input(message: Message) -> bool:
 
     if raw.lower() in {"/cancel", "cancel"}:
         _pending_x_reposts.pop(telegram_id, None)
-        await edit("<b>𝕏 Repost checkout cancelled.</b>", _x_repost_keyboard())
+        await edit(
+            "<code>𝕏 Repost Services</code>\n\nChoose Quick Repost or Slow Repost.",
+            _x_repost_service_keyboard(),
+        )
         try:
             await message.delete()
         except Exception:
@@ -9480,9 +9692,9 @@ async def _x_repost_capture_input(message: Message) -> bool:
         return True
 
     if state.get("stage") == "quantity":
-        if not raw.isdigit() or not x_repost.REPOST_MIN <= int(raw) <= x_repost.REPOST_MAX:
+        if not raw.isdigit() or not minimum <= int(raw) <= maximum:
             await edit(
-                "<b>Invalid quantity.</b>\n\nEnter a whole number from 25 to 1,000.",
+                f"<b>Invalid quantity.</b>\n\nEnter a whole number from {minimum:,} to {maximum:,}.",
                 _x_repost_cancel_keyboard(),
             )
             try:
@@ -9491,14 +9703,14 @@ async def _x_repost_capture_input(message: Message) -> bool:
                 pass
             return True
         quantity = int(raw)
-        repost_rate = await x_service_credits_per_unit(telegram_id, "reposts")
+        repost_rate = await x_service_credits_per_unit(telegram_id, rate_service)
         state.update({
             "quantity": quantity,
             "credits": quantity * repost_rate,
             "stage": "link",
         })
         await edit(
-            f"<b>{quantity:,} 𝕏 Reposts</b>\n\n"
+            f"<b>{quantity:,} {mode.title()} Reposts</b>\n\n"
             f"Cost: <b>💳 {int(state['credits']):,} credits</b>\n\n"
             "Send the public 𝕏 post link you want to receive reposts.",
             _x_repost_cancel_keyboard(),
@@ -9527,14 +9739,14 @@ async def _x_repost_capture_input(message: Message) -> bool:
         state["url"] = f"https://x.com/{match.group(1)}/status/{match.group(2)}"
         state["stage"] = "confirm"
         await edit(
-            "<code>Confirm 𝕏 Repost Order</code>\n\n"
+            f"<code>Confirm {mode.title()} 𝕏 Repost Order</code>\n\n"
             f"<code>Quantity: {int(state['quantity']):,} reposts</code>\n"
             f"<code>Cost: 💳 {int(state['credits']):,} credits</code>\n"
             f"<code>Target:</code> <a href=\"{html.escape(state['url'], quote=True)}\">Open 𝕏 post</a>\n\n"
             "Confirm to reserve credits and submit your order.",
             InlineKeyboardMarkup(inline_keyboard=[[
-                InlineKeyboardButton(style="success",  text="Confirm", callback_data="xrepost:confirm"),
-                InlineKeyboardButton(style="success",  text="Cancel", callback_data="xrepost:cancel"),
+                InlineKeyboardButton(style="success", text="Confirm", callback_data="xrepost:confirm"),
+                InlineKeyboardButton(style="success", text="Cancel", callback_data="xrepost:cancel"),
             ]]),
         )
         try:
@@ -16674,6 +16886,8 @@ async def reply_admin_x_boost_rates(call: CallbackQuery):
         "likes_special": "Likes · Whitelist (per like)",
         "reposts_regular": "Repost · Regular (per repost)",
         "reposts_special": "Repost · Whitelist (per repost)",
+        "quick_reposts_regular": "Quick Repost · Regular (per repost)",
+        "quick_reposts_special": "Quick Repost · Whitelist (per repost)",
         "bookmarks_regular": "Bookmarks · Regular (per bookmark)",
         "bookmarks_special": "Bookmarks · Whitelist (per bookmark)",
         "views_slow_regular": "Slow Drip · Regular (per 1,000)",
