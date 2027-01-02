@@ -7542,9 +7542,12 @@ async def x_comment_confirm(call: CallbackQuery):
     quantity = int(state["quantity"])
     credits = quantity * await x_comments.unit_price(kind)
     order_id = str(state.get("order_id") or uuid.uuid4())
-    state["order_id"] = order_id
-    state["stage"] = "submitting"
-    await _x_comment_save_state(telegram_id, state)
+    claimed_state = await x_comments.claim_checkout_submission(telegram_id, order_id)
+    if not claimed_state:
+        await call.answer("This comment order is already being processed. Please wait and don't submit it again.", show_alert=True)
+        return
+    state = claimed_state
+    _pending_x_comments[telegram_id] = state
     try:
         reserved = await x_comments.reserve_order(
             telegram_id, order_id=order_id, post_url=str(state["url"]),
