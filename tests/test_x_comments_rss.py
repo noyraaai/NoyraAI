@@ -115,6 +115,23 @@ class XCommentCheckoutPersistenceTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(restored["generation_request_ids"], ["request-1"])
 
     @patch("app.x_comments.pool")
+    async def test_claim_checkout_submission_is_atomic(self, pool_factory):
+        db = pool_factory.return_value
+        db.fetchrow = AsyncMock(return_value={"state": {
+            "stage": "submitting",
+            "order_id": "stable-order-id",
+            "kind": "custom",
+        }})
+
+        claimed = await x_comments.claim_checkout_submission(123, "stable-order-id")
+
+        self.assertEqual(claimed["stage"], "submitting")
+        self.assertEqual(claimed["order_id"], "stable-order-id")
+        args = db.fetchrow.await_args.args
+        self.assertIn("state->>'stage'='confirm'", args[0])
+        self.assertEqual(args[1:], (123, "stable-order-id"))
+
+    @patch("app.x_comments.pool")
     async def test_delete_checkout_session_clears_shared_state(self, pool_factory):
         db = pool_factory.return_value
         db.execute = AsyncMock()
