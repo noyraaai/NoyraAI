@@ -10,6 +10,8 @@ def test_x_boost_rate_defaults_cover_current_credit_services():
     assert secure_config._X_BOOST_RATE_DEFAULTS["comments_custom"] == "25"
     assert secure_config._X_BOOST_RATE_DEFAULTS["views_slow_regular"] == "10"
     assert secure_config._X_BOOST_RATE_DEFAULTS["views_quick_regular"] == "15"
+    assert secure_config._X_BOOST_RATE_DEFAULTS["quick_reposts_regular"] == "15"
+    assert secure_config._X_BOOST_RATE_DEFAULTS["quick_reposts_special"] == "15"
 
 
 def test_x_boost_rate_key_rejects_unknown_or_injected_keys():

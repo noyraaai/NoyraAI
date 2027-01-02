@@ -49,6 +49,7 @@ async def credit_purchase_ngn_per_credit(telegram_id: int) -> Decimal | None:
 _X_SERVICE_CREDITS = {
     "likes": {"regular": Decimal("2.5"), "special": Decimal("3")},
     "reposts": {"regular": 12, "special": 15},
+    "quick_reposts": {"regular": 15, "special": 15},
     "bookmarks": {"regular": 4, "special": 5},
 }
 _X_VIEWS_CREDITS_PER_1000 = {

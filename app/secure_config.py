@@ -420,6 +420,7 @@ async def load_service_runtime_settings() -> dict[str, Any]:
 _X_BOOST_RATE_DEFAULTS = {
     "likes_regular": "2.5", "likes_special": "3",
     "reposts_regular": "12", "reposts_special": "15",
+    "quick_reposts_regular": "15", "quick_reposts_special": "15",
     "bookmarks_regular": "4", "bookmarks_special": "5",
     "views_quick_regular": "15", "views_quick_special": "20",
     "views_slow_regular": "10", "views_slow_special": "15",
