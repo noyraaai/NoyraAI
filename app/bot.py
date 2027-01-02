@@ -7792,8 +7792,15 @@ async def _x_comment_capture_input(message: Message) -> bool:
                     raise RuntimeError("Reply generation is temporarily unavailable during maintenance.")
 
                 payment_mode = role in {"user", "admin"}
-                reply_mode = await repository.get_creator_reply_mode(telegram_id, role)
-                generation_credit_cost = await repository.get_reply_credit_cost(telegram_id, role) if payment_mode else 0
+                reply_mode = str(
+                    state.get("generation_mode")
+                    or await repository.get_creator_reply_mode(telegram_id, role)
+                )
+                generation_credit_cost = (
+                    int(state["generation_credit_cost"])
+                    if state.get("generation_credit_cost") is not None
+                    else (await repository.get_reply_credit_cost(telegram_id, role) if payment_mode else 0)
+                )
                 generation_credits = quantity * generation_credit_cost
                 unlimited = await repository.has_unlimited_generation_access(telegram_id)
                 if payment_mode and not unlimited:
