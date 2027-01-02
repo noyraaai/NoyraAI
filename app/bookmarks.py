@@ -125,6 +125,19 @@ async def reserve_order(telegram_id: int, *, order_id: str, post_url: str,
             return dict(row)
 
 
+async def claim_manual_retry(order_id: str) -> dict | None:
+    """Atomically claim an uncertain bookmarks order for one authorized retry."""
+    row = await pool().fetchrow(
+        """UPDATE x_bookmarks_orders
+           SET status='retrying', updated_at=NOW()
+           WHERE id=$1 AND status='checking'
+             AND provider='the_owlet' AND provider_order_id IS NULL
+           RETURNING *""",
+        uuid.UUID(str(order_id)),
+    )
+    return dict(row) if row else None
+
+
 async def update_order(order_id: str, *, status: str, provider_order_id: str | None = None,
                        provider_response: dict | None = None, failure_reason: str | None = None) -> None:
     await pool().execute(

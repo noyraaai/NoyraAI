@@ -7962,7 +7962,8 @@ async def _notify_bookmarks_manual_review(bot, order_id: str, telegram_id: int, 
         f"Order: <code>{html.escape(order_id[:8].upper())}</code>\n"
         f"Customer ID: <code>{int(telegram_id)}</code>\n"
         f"Reason: {html.escape(str(reason)[:500])}\n\n"
-        "Credits remain reserved. Do not submit a replacement until the provider confirms the original result."
+        "Credits remain reserved. Check The Owlet history first. Only retry if no matching provider order exists.\n"
+        f"After verification, run: <code>/xbookmarksretry {html.escape(order_id)}</code>"
     )
     for admin_id in get_settings().super_admin_ids:
         try:
@@ -8669,6 +8670,109 @@ async def x_likes_manual_retry(message: Message, command: CommandObject) -> None
         )
         await _notify_likes_manual_review(message.bot, order_id, int(order["telegram_id"]), str(exc))
         await message.answer("Retry outcome could not be confirmed. Credits remain reserved; manual review is required.")
+
+
+@router.message(Command("xbookmarksretry", ignore_case=True))
+async def x_bookmarks_manual_retry(message: Message, command: CommandObject) -> None:
+    """Super Admin-only retry for a bookmarks submission verified absent from provider history."""
+    if not message.from_user or int(message.from_user.id) not in get_settings().super_admin_ids:
+        await message.answer("Super Admin access is required.")
+        return
+    if message.chat.type != ChatType.PRIVATE:
+        await message.answer("Run this command in the Noyra bot's private chat.")
+        return
+    parts = (command.args or "").strip().split()
+    if len(parts) != 1:
+        await message.answer(
+            "Usage: /xbookmarksretry ORDER_UUID\n"
+            "Check The Owlet history first. Retry only when no matching order exists."
+        )
+        return
+    try:
+        order_id = str(uuid.UUID(parts[0]))
+    except (TypeError, ValueError):
+        await message.answer("Invalid order UUID.")
+        return
+
+    order = await x_bookmarks.claim_manual_retry(order_id)
+    if not order:
+        await message.answer(
+            "This order is not eligible. It may already have a provider ID, "
+            "be processing, or another retry is underway."
+        )
+        return
+
+    try:
+        response = await the_owlet_client.add_order(
+            x_bookmarks.BOOKMARKS_SERVICE_ID, str(order["post_url"]), int(order["quantity"]),
+        )
+        payload = response if isinstance(response, dict) else {"response": str(response)[:500]}
+        provider_id = str(payload.get("order") or payload.get("order_id") or "").strip()
+        if not provider_id:
+            await x_bookmarks.update_order(
+                order_id, status="checking",
+                provider_response={"submission":"uncertain_retry_no_order_id", **payload},
+                failure_reason="Manual retry returned no provider order ID; reconciliation required.",
+            )
+            await _notify_bookmarks_manual_review(
+                message.bot, order_id, int(order["telegram_id"]),
+                "Manual retry returned no provider order ID",
+            )
+            await message.answer(
+                "The provider returned no order ID. Credits remain reserved; "
+                "the order is back under manual review."
+            )
+            return
+        await x_bookmarks.update_order(
+            order_id, status="processing", provider_order_id=provider_id,
+            provider_response={"manual_retry": True, **payload},
+        )
+        await message.answer(
+            "<b>𝕏 Bookmarks retry submitted.</b>\n\n"
+            f"Order: <code>{html.escape(order_id[:8].upper())}</code>\n"
+            f"Owlet ID: <code>{html.escape(provider_id)}</code>\n"
+            "Status: <code>Processing</code>",
+            parse_mode=ParseMode.HTML,
+        )
+    except TheOwletError as exc:
+        if exc.uncertain:
+            await x_bookmarks.update_order(
+                order_id, status="checking",
+                provider_response={"submission":"uncertain_manual_retry", "message":str(exc)[:300]},
+                failure_reason="Manual retry outcome is uncertain; manual reconciliation required.",
+            )
+            await _notify_bookmarks_manual_review(
+                message.bot, order_id, int(order["telegram_id"]), str(exc),
+            )
+            await message.answer(
+                "The provider response is uncertain again. Credits remain reserved; "
+                "no further retry was made."
+            )
+        else:
+            await x_bookmarks.update_order(
+                order_id, status="failed",
+                provider_response={"manual_retry_error":str(exc)[:300]},
+                failure_reason=str(exc)[:300],
+            )
+            refunded = await x_bookmarks.refund_order(order_id, reason=str(exc))
+            await message.answer(
+                "Provider rejected the retry. "
+                + ("Reserved credits were refunded." if refunded else "Refund needs review.")
+            )
+    except Exception as exc:
+        logger.exception("[X_BOOKMARKS] Manual retry failed unexpectedly for %s", order_id[:8])
+        await x_bookmarks.update_order(
+            order_id, status="checking",
+            provider_response={"submission":"unexpected_manual_retry_error"},
+            failure_reason="Unexpected manual retry error; reconciliation required.",
+        )
+        await _notify_bookmarks_manual_review(
+            message.bot, order_id, int(order["telegram_id"]), str(exc),
+        )
+        await message.answer(
+            "Retry outcome could not be confirmed. Credits remain reserved; "
+            "manual review is required."
+        )
 
 
 @router.callback_query(F.data == "xlikes:confirm")

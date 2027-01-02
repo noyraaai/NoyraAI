@@ -198,7 +198,8 @@ def test_x_repost_quantity_limits_are_25_to_1000_everywhere():
     assert "Minimum: {minimum:,} · Maximum: {maximum:,}" in bot
     assert "minimum <= int(raw) <= maximum" in bot
     assert "Quick Repost" in bot and "Slow Repost" in bot
-    assert "50–1,500" in bot
+    assert "QUICK_REPOST_MIN = 50" in repost
+    assert "QUICK_REPOST_MAX = 1500" in repost
     assert 'text="25", callback_data="xrepost:quantity:25"' in bot
     assert 'text="50", callback_data="xrepost:quantity:50"' in bot
     assert 'text="100", callback_data="xrepost:quantity:100"' in bot
