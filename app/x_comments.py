@@ -25,6 +25,17 @@ CUSTOM_CREDITS_PER_COMMENT = 25
 
 async def ensure_schema() -> None:
     await pool().execute("""
+        CREATE TABLE IF NOT EXISTS x_comment_checkout_sessions (
+            telegram_id BIGINT PRIMARY KEY REFERENCES user_accounts(telegram_id) ON DELETE CASCADE,
+            state JSONB NOT NULL,
+            updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+        )
+    """)
+    await pool().execute("""
+        CREATE INDEX IF NOT EXISTS ix_x_comment_checkout_sessions_updated
+        ON x_comment_checkout_sessions(updated_at)
+    """)
+    await pool().execute("""
         CREATE TABLE IF NOT EXISTS x_comment_orders (
             id UUID PRIMARY KEY,
             telegram_id BIGINT NOT NULL REFERENCES user_accounts(telegram_id) ON DELETE CASCADE,
@@ -495,3 +506,62 @@ async def x_comments_delivery_worker(bot) -> None:
         except Exception:
             logger.exception("[X_COMMENTS] Delivery worker pass failed")
         await asyncio.sleep(POLL_INTERVAL_SECONDS if has_work else IDLE_POLL_INTERVAL_SECONDS)
+
+
+async def save_checkout_session(telegram_id: int, state: dict) -> None:
+    """Persist active X Comment checkout state for all Railway replicas."""
+    payload = json.dumps(state, ensure_ascii=False, separators=(",", ":"))
+    await pool().execute(
+        """INSERT INTO x_comment_checkout_sessions(telegram_id,state,updated_at)
+           VALUES($1,$2::jsonb,NOW())
+           ON CONFLICT(telegram_id) DO UPDATE
+           SET state=EXCLUDED.state,updated_at=NOW()""",
+        int(telegram_id), payload,
+    )
+
+
+async def load_checkout_session(telegram_id: int) -> dict | None:
+    row = await pool().fetchrow(
+        "SELECT state FROM x_comment_checkout_sessions WHERE telegram_id=$1",
+        int(telegram_id),
+    )
+    if not row:
+        return None
+    state = row["state"]
+    if isinstance(state, str):
+        try:
+            state = json.loads(state)
+        except (TypeError, ValueError):
+            return None
+    return dict(state) if isinstance(state, dict) else None
+
+
+async def delete_checkout_session(telegram_id: int) -> None:
+    await pool().execute(
+        "DELETE FROM x_comment_checkout_sessions WHERE telegram_id=$1",
+        int(telegram_id),
+    )
+
+
+async def claim_checkout_submission(telegram_id: int, order_id: str) -> dict | None:
+    """Atomically claim confirmation so concurrent replica callbacks cannot double-reserve."""
+    row = await pool().fetchrow(
+        """UPDATE x_comment_checkout_sessions
+           SET state=jsonb_set(
+                   jsonb_set(state,'{stage}',to_jsonb('submitting'::text),TRUE),
+                   '{order_id}',to_jsonb($2::text),TRUE
+               ),
+               updated_at=NOW()
+           WHERE telegram_id=$1 AND state->>'stage'='confirm'
+           RETURNING state""",
+        int(telegram_id), str(order_id),
+    )
+    if not row:
+        return None
+    state = row["state"]
+    if isinstance(state, str):
+        try:
+            state = json.loads(state)
+        except (TypeError, ValueError):
+            return None
+    return dict(state) if isinstance(state, dict) else None
